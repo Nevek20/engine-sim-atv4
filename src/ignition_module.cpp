@@ -18,6 +18,7 @@ IgnitionModule::IgnitionModule() {
     m_limiterDuration = 0;
     m_softCutRange = 0;
     m_randomState = 0x9E3779B9u;
+    m_fuelCut = false;
     m_historyHead = 0;
     m_historyTail = 0;
     m_historyCount = 0;
@@ -44,6 +45,7 @@ void IgnitionModule::initialize(const Parameters &params) {
     m_revLimit = params.revLimit;
     m_limiterDuration = params.limiterDuration;
     m_softCutRange = clamp(params.softCutRange, 0.0, 0.5);
+    m_fuelCut = false;
 
     m_historyAngle.assign(SpeedHistorySize, 0.0);
     m_historyTime.assign(SpeedHistorySize, 0.0);
@@ -97,25 +99,58 @@ void IgnitionModule::update(double dt) {
     // The crankshaft speeds up and slows down within every revolution (the
     // firing pulses), by up to ~10% on engines with few cylinders. Like an
     // ECU, the limiter looks at the average speed over the last revolution,
-    // so these ripples do not trip the hard cut before the soft cut has
-    // done its job.
+    // so these ripples do not trip it early.
     const double instantSpeed = std::fabs(m_crankshaft->m_body.v_theta);
     const double speed = updateAverageSpeed(instantSpeed, dt);
 
-    // Share of the sparks the limiter skips. Above the limit the hard cut
-    // timer drops every spark. Just below it, a soft cut skips some of them
-    // at random, more and more of them up to all of them at the limit: the
-    // engine hovers there, stuttering ("brap-brap"), instead of the
-    // ignition switching off and on.
+    m_revLimitTimer = std::fmax(0.0, m_revLimitTimer - dt);
+
+    // Share of the cylinders the limiter cuts
     double cutShare = 0.0;
-    if (m_revLimitTimer > 0) {
-        cutShare = 1.0;
-    }
-    else if (m_softCutRange > 0) {
-        const double softStart = m_revLimit * (1.0 - m_softCutRange);
-        if (speed > softStart) {
-            cutShare = clamp((speed - softStart) / (m_revLimit - softStart));
+    bool sparkCut = false;
+    if (m_softCutRange > 0) {
+        // Race style (ignition cut). Just below the limit a soft cut skips
+        // some sparks at random, more and more of them up to all of them at
+        // the limit: the engine hovers there, stuttering ("brap-brap"), and
+        // the skipped cylinders blow their unburnt charge into the exhaust,
+        // where it may pop. The hard cut is the backup for an overshoot: it
+        // trips a little above the limit and lasts limiter_duration.
+        sparkCut = true;
+        const double hardLimit = m_revLimit * (1.0 + 0.4 * m_softCutRange);
+        if (speed > hardLimit) {
+            m_revLimitTimer = m_limiterDuration;
         }
+
+        if (m_revLimitTimer > 0) {
+            cutShare = 1.0;
+        }
+        else {
+            const double softStart = m_revLimit * (1.0 - m_softCutRange);
+            if (speed > softStart) {
+                cutShare = clamp((speed - softStart) / (m_revLimit - softStart));
+            }
+        }
+    }
+    else {
+        // Street car (fuel cut). Above the limit every cylinder is cut at
+        // once; firing resumes as soon as the speed has dropped a little
+        // (hysteresis), or once limiter_duration has passed below the limit.
+        // The engine bounces quickly against the limit ("bububu"); no fuel
+        // reaches the exhaust, so it does not pop.
+        constexpr double FuelCutHysteresis = 0.015;
+        if (speed > m_revLimit) {
+            if (!m_fuelCut) {
+                m_fuelCut = true;
+                m_revLimitTimer = m_limiterDuration;
+            }
+        }
+        else if (m_fuelCut
+            && (speed < m_revLimit * (1.0 - FuelCutHysteresis) || m_revLimitTimer <= 0))
+        {
+            m_fuelCut = false;
+        }
+
+        cutShare = m_fuelCut ? 1.0 : 0.0;
     }
 
     if (m_enabled) {
@@ -156,22 +191,9 @@ void IgnitionModule::update(double dt) {
                 cut = (m_randomState >> 8) * (1.0 / 16777216.0) < cutShare;
             }
 
-            if (cut) m_plugs[i].cutEvent = m_plugs[i].enabled;
-            else m_plugs[i].ignitionEvent = m_plugs[i].enabled;
+            if (!cut) m_plugs[i].ignitionEvent = m_plugs[i].enabled;
+            else if (sparkCut) m_plugs[i].cutEvent = m_plugs[i].enabled;
         }
-    }
-
-    // The hard cut is the backup for an overshoot: with a soft cut it trips
-    // a little above the limit, where the soft cut is already dropping
-    // every spark.
-    const double hardLimit = m_revLimit * (1.0 + 0.4 * m_softCutRange);
-    m_revLimitTimer -= dt;
-    if (speed > hardLimit) {
-        m_revLimitTimer = m_limiterDuration;
-    }
-
-    if (m_revLimitTimer < 0) {
-        m_revLimitTimer = 0;
     }
 
     m_lastCrankshaftAngle = cycleAngle;

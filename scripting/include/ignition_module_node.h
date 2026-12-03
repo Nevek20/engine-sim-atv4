@@ -72,7 +72,7 @@ namespace es_script {
         double m_revLimit = 0.0;
         FunctionNode *m_timingCurve = nullptr;
         double m_limiterDuration = 0.0;
-        double m_softCut = 0.04;
+        double m_softCut = 0.0;
         std::vector<Post> m_posts;
     };
 

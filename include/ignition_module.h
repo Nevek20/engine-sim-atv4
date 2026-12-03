@@ -19,9 +19,11 @@ class IgnitionModule : public Part {
             double revLimit = units::rpm(6000.0);
             double limiterDuration = 0.5 * units::sec;
 
-            // Soft cut: within this fraction below the rev limit, a growing
-            // share of the sparks is skipped at random (0 = hard cut only).
-            double softCutRange = 0.04;
+            // 0: street car limiter (fuel cut on every cylinder, quick
+            // bounce, no pops). Above 0: race limiter (ignition cut); within
+            // this fraction below the rev limit a growing share of the sparks
+            // is skipped at random, and the unburnt charge may pop.
+            double softCutRange = 0.0;
         };
 
         struct SparkPlug {
@@ -44,8 +46,8 @@ class IgnitionModule : public Part {
 
         bool getIgnitionEvent(int index) const;
 
-        // True when this plug's spark was due but the rev limiter skipped it:
-        // the cylinder pushes its unburnt charge into the exhaust.
+        // True when this plug's spark was due but the race-style rev limiter
+        // skipped it: the cylinder pushes its unburnt charge into the exhaust.
         bool getCutEvent(int index) const;
         void resetIgnitionEvents();
 
@@ -66,6 +68,7 @@ class IgnitionModule : public Part {
         double m_revLimitTimer;
         double m_limiterDuration;
         double m_softCutRange;
+        bool m_fuelCut;
         uint32_t m_randomState;
 
         // Average crankshaft speed over the last revolution
