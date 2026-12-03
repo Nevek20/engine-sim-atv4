@@ -21,11 +21,11 @@ namespace {
     constexpr float IntakeDerivativeMix = 0.0006f;
     constexpr float IntakeHissGain = 0.35f;
     constexpr float BlockGain = 0.3f;
-    constexpr float ValveTickGain = 1.0f;
+    constexpr float ValveTickGain = 0.5f;
 
     // Mix of the leveled layers relative to the exhaust (amplitude)
     constexpr float IntakeMix = 0.3f;
-    constexpr float MechanicalMix = 0.15f;
+    constexpr float MechanicalMix = 0.1f;
 
     // Compression of the final mix (the layers are already compressed)
     constexpr float MasterCompression = 0.3f;
@@ -612,8 +612,12 @@ int16_t Synthesizer::renderAudio(int inputSample) {
 
     // Level each layer against its own history, then mix
     m_exhaustBus.p_compression = params.levelerCompression;
-    m_intakeBus.p_compression = params.levelerCompression;
-    m_mechanicalBus.p_compression = params.levelerCompression;
+    // Intake and mechanical layers are only calibrated (no compression):
+    // they keep their physical dynamics, so they fade with the load instead
+    // of being lifted to the exhaust's level when the exhaust goes quiet
+    // (idle, overrun), where they would otherwise turn into a hiss.
+    m_intakeBus.p_compression = 0.0f;
+    m_mechanicalBus.p_compression = 0.0f;
     m_exhaustBus.p_target = m_intakeBus.p_target = m_mechanicalBus.p_target = params.levelerTarget;
 
     // The soft clip bounds the start-up transient, when a bus has no history

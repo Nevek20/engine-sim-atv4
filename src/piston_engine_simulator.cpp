@@ -483,7 +483,7 @@ void PistonEngineSimulator::writeToSynthesizer() {
         clamp((0.45 - map) / 0.3, 0.0, 1.0)
         * clamp((rpm - 1500.0) / 2000.0, 0.0, 1.0);
     const double afterfireProbability =
-        clamp(m_engine->getAfterfire(), 0.0, 4.0) * 0.6 * overrun * m_exhaustHeat * m_exhaustHeat;
+        clamp(m_engine->getAfterfire(), 0.0, 4.0) * 0.15 * overrun * m_exhaustHeat * m_exhaustHeat;
 
     const double liftThreshold = units::distance(0.001, units::inch);
     const double molarMass = 0.029; // kg/mol
