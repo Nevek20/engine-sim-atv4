@@ -44,6 +44,12 @@ class Engine : public Part {
             double initialHighFrequencyGain;
             double initialNoise;
             double initialJitter;
+
+            // Sound layers (see Synthesizer::AudioParameters)
+            double initialExhaustRasp = 1.0;
+            double initialIntakeVolume = 1.0;
+            double initialMechanicalVolume = 1.0;
+            double afterfire = 0.25;
         };
 
     public:
@@ -106,6 +112,11 @@ class Engine : public Part {
         double getInitialHighFrequencyGain() const { return m_initialHighFrequencyGain; }
         double getInitialNoise() const { return m_initialNoise; }
         double getInitialJitter() const { return m_initialJitter; }
+        double getInitialExhaustRasp() const { return m_initialExhaustRasp; }
+        double getInitialIntakeVolume() const { return m_initialIntakeVolume; }
+        double getInitialMechanicalVolume() const { return m_initialMechanicalVolume; }
+        double getAfterfire() const { return m_afterfire; }
+        void setAfterfire(double afterfire) { m_afterfire = afterfire; }
 
         virtual Simulator *createSimulator(Vehicle *vehicle, Transmission *transmission);
 
@@ -135,6 +146,10 @@ class Engine : public Part {
         double m_initialHighFrequencyGain;
         double m_initialNoise;
         double m_initialJitter;
+        double m_initialExhaustRasp;
+        double m_initialIntakeVolume;
+        double m_initialMechanicalVolume;
+        double m_afterfire;
 
         ExhaustSystem *m_exhaustSystems;
         int m_exhaustSystemCount;

@@ -8,6 +8,7 @@
 #include "jitter_filter.h"
 #include "ring_buffer.h"
 #include "butterworth_low_pass_filter.h"
+#include "audio_dsp.h"
 
 #include <cinttypes>
 #include <thread>
@@ -28,6 +29,28 @@ class Synthesizer {
             float levelerTarget = 30000.0f;
             float levelerMaxGain = 1.9f;
             float levelerMinGain = 0.00001f;
+
+            // Turbulent flow noise generated at the exhaust valves
+            // ("rasp"/crackle). Scales with gas velocity, so it is strong
+            // under load and almost absent at idle. 0 disables it.
+            float exhaustRasp = 1.0f;
+
+            // Induction sound (intake pulses + air rushing through the
+            // throttle). 0 disables it.
+            float intakeVolume = 1.0f;
+
+            // Engine block sound: combustion knock radiated through the
+            // block plus valve train ticking. 0 disables it.
+            float mechanicalVolume = 1.0f;
+
+            // Level of the exhaust pressure signal (the original sound)
+            float exhaustVolume = 1.0f;
+
+            // Automatic gain compression. 1 = every situation equally loud
+            // (old behavior), 0 = raw simulation dynamics. The raw physics
+            // has ~50 dB between idle and full load; the default keeps full
+            // throttle clearly louder than idle without making idle inaudible.
+            float levelerCompression = 0.75f;
         };
 
         struct Parameters {
@@ -39,10 +62,47 @@ class Synthesizer {
             AudioParameters initialAudioParameters;
         };
 
+        // Per simulation step data for one exhaust system
+        struct ExhaustInput {
+            double pressure = 0.0;              // Pressure pulse signal (same as the original input)
+            double turbulence = 0.0;            // Dynamic pressure of the flow through the exhaust valves
+            double turbulenceFrequency = 0.0;   // Peak frequency of the turbulent noise [Hz]
+            double pulseMagnitude = 0.0;        // Sum of the magnitudes of the cylinder pulses
+        };
+
+        // Per simulation step data for sources that are not exhaust systems
+        struct EngineBayInput {
+            double intake = 0.0;                // Intake plenum pressure fluctuation
+            double combustion = 0.0;            // Sum of cylinder pressures (block radiated noise)
+            double valvetrain = 0.0;            // Valve seating impulses
+            double intakeTurbulence = 0.0;      // Flow noise through the throttle/air inlet
+            double activity = 1.0;              // 0 = engine stopped, 1 = turning (cranking or running)
+        };
+
+        static constexpr int StreamCount = 5;
+
+        enum ExhaustStream {
+            Stream_Pressure = 0,
+            Stream_Turbulence = 1,
+            Stream_TurbulenceFrequency = 2,
+            Stream_PulseMagnitude = 3
+        };
+
+        enum EngineBayStream {
+            Stream_Intake = 0,
+            Stream_Combustion = 1,
+            Stream_Valvetrain = 2,
+            Stream_IntakeTurbulence = 3,
+            Stream_Activity = 4
+        };
+
         struct InputChannel {
-            RingBuffer<float> data;
-            float *transferBuffer = nullptr;
-            double lastInputSample = 0.0f;
+            RingBuffer<float> data[StreamCount];
+            float *transferBuffer[StreamCount] = {};
+            double lastInputSample[StreamCount] = {};
+            double lastRawSample[StreamCount] = {};
+            bool antialiased[StreamCount] = {};
+            ButterworthLowPassFilter<double> antialiasing[StreamCount];
         };
 
         struct ProcessingFilters {
@@ -51,7 +111,33 @@ class Synthesizer {
             JitterFilter jitterFilter;
             ButterworthLowPassFilter<float> airNoiseLowPass;
             LowPassFilter inputDcFilter;
-            ButterworthLowPassFilter<double> antialiasing;
+
+            audio_dsp::OnePole turbulenceEnvelope;
+            audio_dsp::OnePole pulseMagnitudeEnvelope;
+            audio_dsp::OnePole turbulenceFrequency;
+            float pulsePeak = 0.0f;
+            float pulsePeakRelease = 0.0f;
+            audio_dsp::StateVariableFilter turbulenceFilter;
+            audio_dsp::NoiseGenerator noise;
+        };
+
+        struct EngineBayFilters {
+            LowPassFilter intakeDcFilter;
+            audio_dsp::Biquad intakeHighPass;
+            DerivativeFilter intakeDerivative;
+            audio_dsp::Biquad intakeBody;
+            audio_dsp::Biquad intakeResonance;
+            audio_dsp::OnePole intakeTurbulenceEnvelope;
+            audio_dsp::StateVariableFilter intakeNoiseFilter;
+
+            audio_dsp::Biquad combustionHighPass[2];
+            audio_dsp::Biquad blockResonance[3];
+            audio_dsp::Biquad valveResonance[2];
+            audio_dsp::OnePole activity;
+            float valveEnvelope = 0.0f;
+            float valveDecay = 0.0f;
+
+            audio_dsp::NoiseGenerator noise;
         };
 
     public:
@@ -70,7 +156,12 @@ class Synthesizer {
 
         int readAudioOutput(int samples, int16_t *buffer);
 
+        // Legacy input: pressure only, one value per exhaust system
         void writeInput(const double *data);
+
+        // Full input: one ExhaustInput per exhaust system plus the engine bay
+        void writeInput(const ExhaustInput *exhaust, const EngineBayInput &engineBay);
+
         void endInputBlock();
 
         void waitProcessed();
@@ -93,10 +184,23 @@ class Synthesizer {
         void setAudioParameters(const AudioParameters &params);
 
     //protected:
+        void writeStream(InputChannel &channel, int stream, double value);
+        void updateInputAntialiasing();
+        void renderEngineBay(int inputSample, const AudioParameters &params, float *intake, float *mechanical);
+
         ButterworthLowPassFilter<float> m_antialiasing;
         LevelingFilter m_levelingFilter;
+
+        // Per layer compressors ("buses"). Each layer is leveled against its
+        // own history before mixing, so the mix stays balanced from idle to
+        // redline and does not depend on the absolute scale an engine script
+        // produces.
+        LevelingFilter m_exhaustBus;
+        LevelingFilter m_intakeBus;
+        LevelingFilter m_mechanicalBus;
         InputChannel *m_inputChannels;
         AudioParameters m_audioParameters;
+        AudioParameters m_renderParameters;
         int m_inputChannelCount;
         int m_inputBufferSize;
         int m_inputSamplesRead;
@@ -109,6 +213,16 @@ class Synthesizer {
 
         float m_inputSampleRate;
         float m_audioSampleRate;
+        float m_antialiasingSampleRate;
+
+        static constexpr int LimiterLookahead = 64;
+        float m_limiterDelay[LimiterLookahead];
+        int m_limiterIndex;
+        int m_limiterHold;
+        float m_limiterHoldGain;
+        float m_limiterGain;
+        float m_limiterRelease;
+        int m_filterUpdateCounter;
 
         std::thread *m_thread;
         std::atomic<bool> m_run;
@@ -119,6 +233,7 @@ class Synthesizer {
         std::condition_variable m_cv0;
 
         ProcessingFilters *m_filters;
+        EngineBayFilters *m_engineBayFilters;
 };
 
 #endif /* ATG_ENGINE_SIM_ENGINE_SYNTHESIZER_H */

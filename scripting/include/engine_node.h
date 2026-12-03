@@ -164,6 +164,10 @@ namespace es_script {
             addInput("hf_gain", &m_parameters.initialHighFrequencyGain);
             addInput("jitter", &m_parameters.initialJitter);
             addInput("noise", &m_parameters.initialNoise);
+            addInput("exhaust_rasp", &m_parameters.initialExhaustRasp);
+            addInput("intake_sound", &m_parameters.initialIntakeVolume);
+            addInput("mechanical_sound", &m_parameters.initialMechanicalVolume);
+            addInput("afterfire", &m_parameters.afterfire);
 
             ObjectReferenceNode<EngineNode>::registerInputs();
         }

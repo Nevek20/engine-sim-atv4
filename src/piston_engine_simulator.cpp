@@ -2,6 +2,8 @@
 
 #include "../include/constants.h"
 #include "../include/units.h"
+#include "../include/utilities.h"
+#include "../include/intake.h"
 
 #include <cmath>
 #include <assert.h>
@@ -20,7 +22,16 @@ PistonEngineSimulator::PistonEngineSimulator() {
     m_crankshaftFrictionConstraints = nullptr;
     m_crankshaftLinks = nullptr;
 
-    m_exhaustFlowStagingBuffer = nullptr;
+    m_turbulenceDelayFilters = nullptr;
+    m_turbulenceFrequencyDelayFilters = nullptr;
+    m_delayFilterFrequency = 0.0;
+
+    m_exhaustInputStaging = nullptr;
+    m_lastExhaustValveLift = nullptr;
+    m_lastIntakeValveLift = nullptr;
+    m_afterfire = nullptr;
+    m_exhaustHeat = 0.0;
+    m_afterfireNoise.seed(0xA5F1E2Du);
 
     m_derivativeFilter.m_dt = 1.0;
     m_fluidSimulationSteps = 8;
@@ -31,9 +42,10 @@ PistonEngineSimulator::~PistonEngineSimulator() {
     assert(m_cylinderWallConstraints == nullptr);
     assert(m_linkConstraints == nullptr);
     assert(m_crankshaftFrictionConstraints == nullptr);
-    assert(m_exhaustFlowStagingBuffer == nullptr);
+    assert(m_exhaustInputStaging == nullptr);
     assert(m_delayFilters == nullptr);
-    assert(m_antialiasingFilters == nullptr);
+    assert(m_turbulenceDelayFilters == nullptr);
+    assert(m_turbulenceFrequencyDelayFilters == nullptr);
 }
 
 void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Transmission *transmission) {
@@ -55,6 +67,15 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
     m_crankshaftFrictionConstraints = new atg_scs::RotationFrictionConstraint[crankCount];
     m_crankshaftLinks = new atg_scs::ClutchConstraint[crankCount - 1];
     m_delayFilters = new DelayFilter[cylinderCount];
+    m_turbulenceDelayFilters = new DelayFilter[cylinderCount];
+    m_turbulenceFrequencyDelayFilters = new DelayFilter[cylinderCount];
+    m_lastExhaustValveLift = new double[cylinderCount];
+    m_lastIntakeValveLift = new double[cylinderCount];
+    m_afterfire = new AfterfireState[cylinderCount];
+    for (int i = 0; i < cylinderCount; ++i) {
+        m_lastExhaustValveLift[i] = 0.0;
+        m_lastIntakeValveLift[i] = 0.0;
+    }
 
     const double ks = 5000;
     const double kd = 10;
@@ -214,7 +235,21 @@ void PistonEngineSimulator::placeAndInitialize() {
             m_engine->getChamber(i)->getVolume(),
             units::celcius(25.0)
         );
+    }
 
+    initializeDelayFilters(getSimulationFrequency());
+
+    m_engine->getIgnitionModule()->reset();
+
+    m_exhaustInputStaging = new Synthesizer::ExhaustInput[m_engine->getExhaustSystemCount()];
+}
+
+void PistonEngineSimulator::initializeDelayFilters(double simulationFrequency) {
+    // The delay filters run at the simulation rate. They used to be
+    // initialized with a fixed 10 kHz rate, which halved the exhaust delays
+    // of engines simulated at 20 kHz.
+    const int cylinderCount = m_engine->getCylinderCount();
+    for (int i = 0; i < cylinderCount; ++i) {
         Piston *piston = m_engine->getChamber(i)->getPiston();
         CylinderHead *head = m_engine->getChamber(i)->getCylinderHead();
         ExhaustSystem *exhaust = head->getExhaustSystem(piston->getCylinderIndex());
@@ -223,12 +258,12 @@ void PistonEngineSimulator::placeAndInitialize() {
             + exhaust->getLength();
         const double speedOfSound = 343.0 * units::m / units::sec;
         const double delay = exhaustLength / speedOfSound;
-        m_delayFilters[i].initialize(delay, 10000.0);
+        m_delayFilters[i].initialize(delay, simulationFrequency);
+        m_turbulenceDelayFilters[i].initialize(delay, simulationFrequency);
+        m_turbulenceFrequencyDelayFilters[i].initialize(delay, simulationFrequency);
     }
 
-    m_engine->getIgnitionModule()->reset();
-
-    m_exhaustFlowStagingBuffer = new double[m_engine->getExhaustSystemCount()];
+    m_delayFilterFrequency = simulationFrequency;
 }
 
 void PistonEngineSimulator::placeCylinder(int i) {
@@ -350,64 +385,259 @@ void PistonEngineSimulator::destroy() {
     if (m_cylinderWallConstraints != nullptr) delete[] m_cylinderWallConstraints;
     if (m_linkConstraints != nullptr) delete[] m_linkConstraints;
     if (m_crankshaftFrictionConstraints != nullptr) delete[] m_crankshaftFrictionConstraints;
-    if (m_exhaustFlowStagingBuffer != nullptr) delete[] m_exhaustFlowStagingBuffer;
+    if (m_exhaustInputStaging != nullptr) delete[] m_exhaustInputStaging;
     if (m_system != nullptr) delete m_system;
     if (m_delayFilters != nullptr) delete[] m_delayFilters;
+    if (m_turbulenceDelayFilters != nullptr) delete[] m_turbulenceDelayFilters;
+    if (m_turbulenceFrequencyDelayFilters != nullptr) delete[] m_turbulenceFrequencyDelayFilters;
+    if (m_lastExhaustValveLift != nullptr) delete[] m_lastExhaustValveLift;
+    if (m_lastIntakeValveLift != nullptr) delete[] m_lastIntakeValveLift;
+    if (m_afterfire != nullptr) delete[] m_afterfire;
 
     m_crankConstraints = nullptr;
     m_cylinderWallConstraints = nullptr;
     m_linkConstraints = nullptr;
     m_crankshaftFrictionConstraints = nullptr;
-    m_exhaustFlowStagingBuffer = nullptr;
+    m_exhaustInputStaging = nullptr;
     m_system = nullptr;
 
     m_vehicle = nullptr;
     m_transmission = nullptr;
     m_engine = nullptr;
     m_delayFilters = nullptr;
+    m_turbulenceDelayFilters = nullptr;
+    m_turbulenceFrequencyDelayFilters = nullptr;
+    m_lastExhaustValveLift = nullptr;
+    m_lastIntakeValveLift = nullptr;
+    m_afterfire = nullptr;
+}
+
+double PistonEngineSimulator::updateAfterfire(int cylinder, bool exhaustValveOpened, double probability) {
+    AfterfireState &state = m_afterfire[cylinder];
+    const double timestep = getTimestep();
+
+    if (exhaustValveOpened && state.remainingSteps <= 0 && probability > 0) {
+        const double u = 0.5 * (m_afterfireNoise.uniform() + 1.0);
+        if (u < probability) {
+            // Unburnt mixture ignites in the hot exhaust a few milliseconds
+            // after the valve opens: a short, sharp pressure spike.
+            const double r0 = 0.5 * (m_afterfireNoise.uniform() + 1.0);
+            const double r1 = 0.5 * (m_afterfireNoise.uniform() + 1.0);
+            const int onset = static_cast<int>((0.002 + 0.010 * r0) / timestep);
+            state.lengthSteps = std::max(4, static_cast<int>((0.004 + 0.008 * r1) / timestep));
+            state.remainingSteps = state.lengthSteps + onset;
+            state.amplitude =
+                units::pressure(25.0 + 50.0 * r1, units::kPa) * (0.4 + 0.6 * m_exhaustHeat);
+        }
+    }
+
+    if (state.remainingSteps <= 0) return 0.0;
+
+    const int step = state.lengthSteps - state.remainingSteps;
+    --state.remainingSteps;
+    if (step < 0) return 0.0;
+
+    const double t = static_cast<double>(step) / state.lengthSteps;
+    const double envelope = std::min(1.0, 12.0 * t) * std::exp(-4.0 * t);
+    const double crackle = 0.4 + 1.2 * 0.5 * (m_afterfireNoise.uniform() + 1.0);
+
+    return state.amplitude * envelope * crackle;
 }
 
 void PistonEngineSimulator::writeToSynthesizer() {
+    if (getSimulationFrequency() != m_delayFilterFrequency) {
+        initializeDelayFilters(getSimulationFrequency());
+    }
+
     const int exhaustSystemCount = m_engine->getExhaustSystemCount();
     for (int i = 0; i < exhaustSystemCount; ++i) {
-        m_exhaustFlowStagingBuffer[i] = 0;
+        m_exhaustInputStaging[i] = Synthesizer::ExhaustInput();
     }
 
     const double attenuation = std::min(std::abs(filteredEngineSpeed()), 40.0) / 40.0;
     const double attenuation_3 = attenuation * attenuation * attenuation;
-
-    static double lastValveLift[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    const double gain = attenuation_3 * 1600;
 
     const double timestep = getTimestep();
+    const double atmosphere = units::pressure(1.0, units::atm);
+    const double rpm = m_engine->getRpm();
     const int cylinderCount = m_engine->getCylinderCount();
+    const int intakeCount = m_engine->getIntakeCount();
+
+    // Manifold absolute pressure (relative to atmosphere) is used as the
+    // engine load for the afterfire model.
+    double plenumPressure = 0.0;
+    for (int i = 0; i < intakeCount; ++i) {
+        plenumPressure += m_engine->getIntake(i)->m_system.pressure();
+    }
+    plenumPressure = (intakeCount > 0) ? plenumPressure / intakeCount : atmosphere;
+    const double map = clamp(plenumPressure / atmosphere, 0.0, 1.5);
+
+    // Exhaust temperature memory: heats up under load, cools down slowly.
+    const double heatTarget = clamp(map, 0.0, 1.0) * clamp(rpm / 4500.0, 0.15, 1.0);
+    const double heatTau = (heatTarget > m_exhaustHeat) ? 1.5 : 4.0;
+    m_exhaustHeat += (heatTarget - m_exhaustHeat) * std::min(1.0, timestep / heatTau);
+
+    // Pops happen when the throttle snaps shut at high rpm with a hot exhaust
+    const double overrun =
+        clamp((0.45 - map) / 0.3, 0.0, 1.0)
+        * clamp((rpm - 1500.0) / 2000.0, 0.0, 1.0);
+    const double afterfireProbability =
+        clamp(m_engine->getAfterfire(), 0.0, 4.0) * 0.6 * overrun * m_exhaustHeat * m_exhaustHeat;
+
+    const double liftThreshold = units::distance(0.001, units::inch);
+    const double molarMass = 0.029; // kg/mol
+    const double airConcentration = atmosphere / (constants::R * units::celcius(25.0));
+
+    Synthesizer::EngineBayInput engineBay;
+    double engineBayScale = 0.0;
+
     for (int i = 0; i < cylinderCount; ++i) {
         Piston *piston = m_engine->getPiston(i);
         CylinderBank *bank = piston->getCylinderBank();
         CylinderHead *head = m_engine->getHead(bank->getIndex());
-        ExhaustSystem *exhaust = head->getExhaustSystem(piston->getCylinderIndex());
+        const int cylinderIndex = piston->getCylinderIndex();
+        ExhaustSystem *exhaust = head->getExhaustSystem(cylinderIndex);
         CombustionChamber *chamber = m_engine->getChamber(i);
 
         const double exhaustLength =
-            head->getHeaderPrimaryLength(piston->getCylinderIndex())
+            head->getHeaderPrimaryLength(cylinderIndex)
             + exhaust->getLength();
 
-        double exhaustFlow =
-            attenuation_3 * 1600 * (
-                1.0 * (chamber->m_exhaustRunnerAndPrimary.pressure() - units::pressure(1.0, units::atm))
-                + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(1.0, 0.0)
-                + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(-1.0, 0.0));
+        // Valve events
+        const double exhaustLift = head->exhaustValveLift(cylinderIndex);
+        const double intakeLift = head->intakeValveLift(cylinderIndex);
+        const bool exhaustOpened = m_lastExhaustValveLift[i] <= liftThreshold && exhaustLift > liftThreshold;
+        const bool exhaustClosed = m_lastExhaustValveLift[i] > liftThreshold && exhaustLift <= liftThreshold;
+        const bool intakeClosed = m_lastIntakeValveLift[i] > liftThreshold && intakeLift <= liftThreshold;
+        m_lastExhaustValveLift[i] = exhaustLift;
+        m_lastIntakeValveLift[i] = intakeLift;
 
-        lastValveLift[i] = head->exhaustValveLift(piston->getCylinderIndex());
+        const double pop = updateAfterfire(i, exhaustOpened, afterfireProbability);
+
+        const double exhaustPressure =
+            1.0 * (chamber->m_exhaustRunnerAndPrimary.pressure() - atmosphere)
+            + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(1.0, 0.0)
+            + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(-1.0, 0.0)
+            + pop;
+
+        // Turbulence at the exhaust valve, expressed as a modulation depth
+        // (0..1) of this cylinder's own pressure pulse. The synthesizer
+        // divides it by the pulse magnitude to recover the depth.
+        double turbulence = 0.0;
+        double turbulenceFrequency = 0.0;
+        {
+            const double V = chamber->m_system.volume();
+            const double concentration = (V > 0) ? chamber->m_system.n() / V : 0.0;
+            const double area = head->getExhaustRunnerCrossSectionArea();
+            if (concentration > 1e-6 && area > 0) {
+                const double molarFlowRate =
+                    std::abs(chamber->getLastTimestepExhaustFlow()) / timestep;
+                const double velocity = std::min(
+                    molarFlowRate / (concentration * area),
+                    units::distance(700.0, units::m));
+                const double density = concentration * molarMass;
+                const double diameter = std::sqrt(4 * area / constants::pi);
+
+                // Dynamic pressure of the jet, weighted by the pressure drop
+                // across the valve: the violent blowdown under load produces
+                // the rasp, the weak flow on overrun barely does.
+                const double pressureDrop = std::max(
+                    0.0,
+                    chamber->m_system.pressure() - chamber->m_exhaustRunnerAndPrimary.pressure());
+                const double referenceDrop = units::pressure(200.0, units::kPa);
+
+                const double jet =
+                    0.5 * density * velocity * velocity
+                    * pressureDrop / (pressureDrop + referenceDrop);
+                const double referenceJet = units::pressure(10.0, units::kPa);
+                const double depth = jet / (jet + referenceJet);
+
+                turbulence = depth * std::abs(exhaustPressure);
+                turbulenceFrequency = 0.15 * velocity / diameter;
+            }
+
+            turbulence += 0.5 * std::abs(pop);
+        }
+
+        const double scale =
+            head->getSoundAttenuation(cylinderIndex)
+            * exhaust->getAudioVolume() / cylinderCount
+            * (1 / (exhaustLength * exhaustLength));
 
         const double delayedExhaustPulse =
-            m_delayFilters[i].fast_f(exhaustFlow);
+            m_delayFilters[i].fast_f(gain * exhaustPressure);
+        const double delayedTurbulence =
+            m_turbulenceDelayFilters[i].fast_f(gain * turbulence);
+        const double delayedTurbulenceFrequency =
+            m_turbulenceFrequencyDelayFilters[i].fast_f(gain * turbulence * turbulenceFrequency);
 
-        ExhaustSystem *exhaustSystem = head->getExhaustSystem(piston->getCylinderIndex());
-        m_exhaustFlowStagingBuffer[exhaustSystem->getIndex()] +=
-            head->getSoundAttenuation(piston->getCylinderIndex())
-            * (exhaustSystem->getAudioVolume() * delayedExhaustPulse / cylinderCount)
-            * (1 / (exhaustLength * exhaustLength));
+        Synthesizer::ExhaustInput &input = m_exhaustInputStaging[exhaust->getIndex()];
+        input.pressure += scale * delayedExhaustPulse;
+        input.pulseMagnitude += scale * std::abs(delayedExhaustPulse);
+        input.turbulence += scale * delayedTurbulence;
+        input.turbulenceFrequency += scale * delayedTurbulenceFrequency;
+
+        // Induction pulses: gas velocity in the intake runner converted to an
+        // acoustic pressure (rho * c * v). A closed throttle blocks most of
+        // the sound from reaching the air inlet.
+        {
+            const double runnerArea = head->getIntakeRunnerCrossSectionArea();
+            if (runnerArea > 0) {
+                const double runnerVelocity =
+                    (chamber->getLastTimestepIntakeFlow() / timestep)
+                    / (airConcentration * runnerArea);
+                engineBay.intake +=
+                    gain * scale * 412.0 * runnerVelocity * (0.15 + 0.85 * clamp(map, 0.0, 1.0));
+            }
+        }
+
+        // Engine block: cylinder pressure and valves hitting their seats
+        engineBay.combustion += gain * scale * (chamber->m_system.pressure() - atmosphere);
+        const double impact = (exhaustClosed ? 1.0 : 0.0) + (intakeClosed ? 0.8 : 0.0);
+        if (impact > 0) {
+            engineBay.valvetrain +=
+                gain * scale * impact
+                * units::pressure(10.0, units::kPa) * (0.3 + rpm / 3000.0);
+        }
+
+        engineBayScale += scale;
     }
 
-    synthesizer().writeInput(m_exhaustFlowStagingBuffer);
+    for (int i = 0; i < exhaustSystemCount; ++i) {
+        Synthesizer::ExhaustInput &input = m_exhaustInputStaging[i];
+        const double reference = 1E-9 + 1E-3 * std::abs(input.pressure);
+        input.turbulenceFrequency =
+            (input.turbulenceFrequency + reference * 400.0) / (input.turbulence + reference);
+    }
+
+    // Air rushing through the throttle / into the air filter
+    if (intakeCount > 0) {
+        const double fluidTimestep = timestep / m_fluidSimulationSteps;
+        double intakeTurbulence = 0.0;
+        for (int i = 0; i < intakeCount; ++i) {
+            Intake *intake = m_engine->getIntake(i);
+            const double area = intake->getPlenumCrossSectionArea();
+            if (area <= 0) continue;
+
+            const double velocity = std::min(
+                std::abs(intake->m_flow) / fluidTimestep / (airConcentration * area),
+                units::distance(400.0, units::m));
+            intakeTurbulence += 0.5 * airConcentration * molarMass * velocity * velocity;
+        }
+
+        // Saturate: snapping the throttle open makes the plenum gulp air at
+        // a huge rate for a few milliseconds, which would otherwise come
+        // out as a click instead of a short "whoosh".
+        const double restriction = clamp(1.0 - map, 0.0, 1.0);
+        const double saturation = units::pressure(1.0, units::kPa);
+        engineBay.intakeTurbulence =
+            gain * engineBayScale * saturation
+            * std::tanh(intakeTurbulence * (0.4 + 0.6 * restriction) / saturation);
+    }
+
+    // Engine turning (cranking at >= ~100 rpm or running)
+    engineBay.activity = clamp((std::abs(rpm) - 50.0) / 50.0, 0.0, 1.0);
+
+    synthesizer().writeInput(m_exhaustInputStaging, engineBay);
 }

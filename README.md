@@ -37,6 +37,10 @@ The UI is extremely minimalistic and there are only a few controls used to inter
 | C + Scroll | High frequency gain |
 | V + Scroll | Low frequency noise |
 | B + Scroll | High frequency noise |
+| K + Scroll | Exhaust rasp (turbulence noise) |
+| J + Scroll | Intake sound |
+| L + Scroll | Mechanical sound (block, valvetrain) |
+| O + Scroll | Afterfire (pops on overrun) |
 | N + Scroll | Simulation frequency |
 | M | Increase view layer |
 | , | Decrease view layer |

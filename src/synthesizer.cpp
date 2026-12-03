@@ -1,13 +1,40 @@
 #include "../include/synthesizer.h"
 
 #include "../include/utilities.h"
-#include "../include/delta.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 #undef min
 #undef max
+
+namespace {
+    // Relative gains of the different sound layers. They are expressed
+    // relative to the exhaust pressure signal, which keeps them consistent
+    // with existing engine scripts (audio_volume, impulse responses, etc.).
+    // Rasp level relative to the peak of the radiated exhaust pulse
+    constexpr float RaspGain = 1.5f;
+    constexpr float RaspQ = 0.7f;
+    constexpr float IntakeDerivativeMix = 0.0006f;
+    constexpr float IntakeHissGain = 0.35f;
+    constexpr float BlockGain = 0.3f;
+    constexpr float ValveTickGain = 1.0f;
+
+    // Mix of the leveled layers relative to the exhaust (amplitude)
+    constexpr float IntakeMix = 0.3f;
+    constexpr float MechanicalMix = 0.15f;
+
+    // Compression of the final mix (the layers are already compressed)
+    constexpr float MasterCompression = 0.3f;
+
+    // Output limiter
+    constexpr float LimiterThreshold = 0.89f * 32767.0f;   // ~ -1 dBFS
+    constexpr float SoftClipKnee = 0.92f * 32767.0f;
+    constexpr float SoftClipCeiling = 32767.0f;
+}
 
 Synthesizer::Synthesizer() {
     m_inputChannels = nullptr;
@@ -15,23 +42,36 @@ Synthesizer::Synthesizer() {
     m_inputBufferSize = 0;
     m_inputWriteOffset = 0.0;
     m_inputSamplesRead = 0;
+    m_latency = 0;
 
     m_audioBufferSize = 0;
 
     m_inputSampleRate = 0.0;
     m_audioSampleRate = 0.0;
+    m_antialiasingSampleRate = 0.0;
 
     m_lastInputSampleOffset = 0.0;
 
+    std::memset(m_limiterDelay, 0, sizeof(m_limiterDelay));
+    m_limiterIndex = 0;
+    m_limiterHold = 0;
+    m_limiterHoldGain = 1.0f;
+    m_limiterGain = 1.0f;
+    m_limiterRelease = 0.0f;
+    m_filterUpdateCounter = 0;
+
     m_run = true;
+    m_processed = true;
     m_thread = nullptr;
     m_filters = nullptr;
+    m_engineBayFilters = nullptr;
 }
 
 Synthesizer::~Synthesizer() {
     assert(m_inputChannels == nullptr);
     assert(m_thread == nullptr);
     assert(m_filters == nullptr);
+    assert(m_engineBayFilters == nullptr);
 }
 
 void Synthesizer::initialize(const Parameters &p) {
@@ -42,6 +82,7 @@ void Synthesizer::initialize(const Parameters &p) {
     m_inputSampleRate = p.inputSampleRate;
     m_audioSampleRate = p.audioSampleRate;
     m_audioParameters = p.initialAudioParameters;
+    m_renderParameters = m_audioParameters;
 
     m_inputSamplesRead = 0;
 
@@ -49,34 +90,107 @@ void Synthesizer::initialize(const Parameters &p) {
     m_processed = true;
 
     m_audioBuffer.initialize(p.audioBufferSize);
-    m_inputChannels = new InputChannel[p.inputChannelCount];
-    for (int i = 0; i < p.inputChannelCount; ++i) {
-        m_inputChannels[i].transferBuffer = new float[p.inputBufferSize];
-        m_inputChannels[i].data.initialize(p.inputBufferSize);
+
+    // The last input channel carries the engine bay (intake + mechanical)
+    m_inputChannels = new InputChannel[p.inputChannelCount + 1];
+    for (int i = 0; i < p.inputChannelCount + 1; ++i) {
+        for (int s = 0; s < StreamCount; ++s) {
+            m_inputChannels[i].transferBuffer[s] = new float[p.inputBufferSize];
+            m_inputChannels[i].data[s].initialize(p.inputBufferSize);
+        }
+
+        if (i < p.inputChannelCount) {
+            m_inputChannels[i].antialiased[Stream_Pressure] = true;
+        }
+        else {
+            m_inputChannels[i].antialiased[Stream_Intake] = true;
+            m_inputChannels[i].antialiased[Stream_Combustion] = true;
+        }
     }
+
+    const float fs = m_audioSampleRate;
 
     m_filters = new ProcessingFilters[p.inputChannelCount];
     for (int i = 0; i < p.inputChannelCount; ++i) {
-        m_filters[i].airNoiseLowPass.setCutoffFrequency(
-            m_audioParameters.airNoiseFrequencyCutoff, m_audioSampleRate);
+        ProcessingFilters &f = m_filters[i];
 
-        m_filters[i].derivative.m_dt = 1 / m_audioSampleRate;
+        f.airNoiseLowPass.setCutoffFrequency(
+            m_audioParameters.airNoiseFrequencyCutoff, fs);
 
-        m_filters[i].inputDcFilter.setCutoffFrequency(10.0);
-        m_filters[i].inputDcFilter.m_dt = 1 / m_audioSampleRate;
+        f.derivative.m_dt = 1 / fs;
 
-        m_filters[i].jitterFilter.initialize(
+        f.inputDcFilter.setCutoffFrequency(10.0);
+        f.inputDcFilter.m_dt = 1 / fs;
+
+        f.jitterFilter.initialize(
             10,
             m_audioParameters.inputSampleNoiseFrequencyCutoff,
-            m_audioSampleRate);
+            fs);
 
-        m_filters[i].antialiasing.setCutoffFrequency(1900.0f, m_audioSampleRate);
+        // Turbulence bursts last a few milliseconds per exhaust event
+        f.turbulenceEnvelope.setCutoff(300.0f, fs);
+        f.pulseMagnitudeEnvelope.setCutoff(300.0f, fs);
+        f.pulsePeakRelease = 1.0f - std::exp(-1.0f / (0.004f * fs));
+        f.turbulenceFrequency.setCutoff(40.0f, fs);
+        f.turbulenceFrequency.reset(800.0f);
+        f.turbulenceFilter.setParameters(800.0f, 0.7f, fs);
+        f.noise.seed(0x1234567u + 7919u * i);
     }
+
+    m_engineBayFilters = new EngineBayFilters;
+    {
+        EngineBayFilters &b = *m_engineBayFilters;
+        b.intakeDcFilter.setCutoffFrequency(25.0f);
+        b.intakeHighPass.setHighPass(60.0f, 0.707f, fs);
+        b.intakeDcFilter.m_dt = 1 / fs;
+        b.intakeDerivative.m_dt = 1 / fs;
+        b.intakeBody.setLowPass(1400.0f, 0.8f, fs);
+        b.intakeResonance.setPeak(220.0f, 1.2f, 4.0f, fs);
+        b.intakeTurbulenceEnvelope.setCutoff(12.0f, fs);
+        b.intakeNoiseFilter.setParameters(1600.0f, 0.6f, fs);
+
+        b.combustionHighPass[0].setHighPass(500.0f, 0.707f, fs);
+        b.combustionHighPass[1].setHighPass(500.0f, 0.707f, fs);
+        b.blockResonance[0].setBandPass(1150.0f, 2.5f, fs);
+        b.blockResonance[1].setBandPass(2400.0f, 3.5f, fs);
+        b.blockResonance[2].setBandPass(4300.0f, 4.0f, fs);
+
+        b.valveResonance[0].setBandPass(2900.0f, 2.2f, fs);
+        b.valveResonance[1].setBandPass(6200.0f, 2.8f, fs);
+        b.activity.setTimeConstant(0.2f, fs);
+        b.valveEnvelope = 0.0f;
+        b.valveDecay = std::exp(-1.0f / (0.0007f * fs));
+
+        b.noise.seed(0xBADC0DEu);
+    }
+
+    m_antialiasingSampleRate = 0.0f;
+    updateInputAntialiasing();
 
     m_levelingFilter.p_target = m_audioParameters.levelerTarget;
     m_levelingFilter.p_maxLevel = m_audioParameters.levelerMaxGain;
     m_levelingFilter.p_minLevel = m_audioParameters.levelerMinGain;
+    m_levelingFilter.p_compression = MasterCompression;
+    m_levelingFilter.setSampleRate(fs);
+
+    LevelingFilter *buses[] = { &m_exhaustBus, &m_intakeBus, &m_mechanicalBus };
+    for (LevelingFilter *bus : buses) {
+        bus->p_target = m_audioParameters.levelerTarget;
+        bus->p_minLevel = 0.0f;
+        bus->p_maxLevel = 1E12f;
+        bus->p_compression = m_audioParameters.levelerCompression;
+        bus->setSampleRate(fs);
+        bus->setMaxGainRise(30.0f);
+        bus->setLimits(60.0f, 10.0f);
+    }
     m_antialiasing.setCutoffFrequency(m_audioSampleRate * 0.45f, m_audioSampleRate);
+
+    std::memset(m_limiterDelay, 0, sizeof(m_limiterDelay));
+    m_limiterIndex = 0;
+    m_limiterHold = 0;
+    m_limiterHoldGain = 1.0f;
+    m_limiterGain = 1.0f;
+    m_limiterRelease = 1.0f - std::exp(-1.0f / (0.12f * fs));
 
     for (int i = 0; i < m_audioBufferSize; ++i) {
         m_audioBuffer.write(0);
@@ -124,16 +238,29 @@ void Synthesizer::endAudioRenderingThread() {
 void Synthesizer::destroy() {
     m_audioBuffer.destroy();
 
-    for (int i = 0; i < m_inputChannelCount; ++i) {
-        m_inputChannels[i].data.destroy();
-        m_filters[i].convolution.destroy();
+    if (m_inputChannels != nullptr) {
+        for (int i = 0; i < m_inputChannelCount + 1; ++i) {
+            for (int s = 0; s < StreamCount; ++s) {
+                m_inputChannels[i].data[s].destroy();
+                delete[] m_inputChannels[i].transferBuffer[s];
+                m_inputChannels[i].transferBuffer[s] = nullptr;
+            }
+        }
+    }
+
+    if (m_filters != nullptr) {
+        for (int i = 0; i < m_inputChannelCount; ++i) {
+            m_filters[i].convolution.destroy();
+        }
     }
 
     delete[] m_inputChannels;
     delete[] m_filters;
+    delete m_engineBayFilters;
 
     m_inputChannels = nullptr;
     m_filters = nullptr;
+    m_engineBayFilters = nullptr;
 
     m_inputChannelCount = 0;
 }
@@ -152,7 +279,7 @@ int Synthesizer::readAudioOutput(int samples, int16_t *buffer) {
             0,
             sizeof(int16_t) * ((size_t)samples - newDataLength));
     }
-    
+
     const int samplesConsumed = std::min(samples, newDataLength);
 
     return samplesConsumed;
@@ -165,46 +292,107 @@ void Synthesizer::waitProcessed() {
     }
 }
 
+void Synthesizer::updateInputAntialiasing() {
+    if (m_inputSampleRate == m_antialiasingSampleRate) return;
+    m_antialiasingSampleRate = m_inputSampleRate;
+
+    // The original code low passed the physics signal at a fixed 1.9 kHz,
+    // which made every engine sound muffled. The cutoff now follows the
+    // simulation rate (just below its Nyquist limit, minus some margin for
+    // the linear interpolation images), capped to keep numerical noise from
+    // very high simulation rates out of the output.
+    const float cutoff = clamp(0.36f * m_inputSampleRate, 150.0f, 5500.0f);
+    for (int i = 0; i < m_inputChannelCount + 1; ++i) {
+        for (int s = 0; s < StreamCount; ++s) {
+            m_inputChannels[i].antialiasing[s].setCutoffFrequency(cutoff, m_audioSampleRate);
+        }
+    }
+}
+
+void Synthesizer::writeStream(InputChannel &channel, int stream, double value) {
+    const bool antialiased = channel.antialiased[stream];
+    if (antialiased) {
+        // Average of the last two simulation steps: an exact zero at the
+        // simulation's Nyquist frequency. The physics can oscillate there
+        // numerically (e.g. while cranking), which would otherwise be heard
+        // as a steady whistle at half the simulation frequency.
+        const double raw = value;
+        value = 0.5 * (raw + channel.lastRawSample[stream]);
+        channel.lastRawSample[stream] = raw;
+    }
+
+    RingBuffer<float> &buffer = channel.data[stream];
+    const double lastInputSample = channel.lastInputSample[stream];
+    const size_t baseIndex = buffer.writeIndex();
+    const double distance =
+        inputDistance(m_inputWriteOffset, m_lastInputSampleOffset);
+    double s =
+        inputDistance((double)baseIndex, m_lastInputSampleOffset);
+
+    for (; s <= distance; s += 1.0) {
+        if (s >= m_inputBufferSize) s -= m_inputBufferSize;
+
+        const double f = s / distance;
+        const double sample = lastInputSample * (1 - f) + value * f;
+
+        buffer.write(antialiased
+            ? static_cast<float>(channel.antialiasing[stream].fast_f(sample))
+            : static_cast<float>(sample));
+    }
+
+    channel.lastInputSample[stream] = value;
+}
+
 void Synthesizer::writeInput(const double *data) {
+    ExhaustInput exhaust[64];
+    const int n = std::min(m_inputChannelCount, 64);
+    for (int i = 0; i < n; ++i) {
+        exhaust[i].pressure = data[i];
+    }
+
+    writeInput(exhaust, EngineBayInput());
+}
+
+void Synthesizer::writeInput(const ExhaustInput *exhaust, const EngineBayInput &engineBay) {
+    updateInputAntialiasing();
+
     m_inputWriteOffset += (double)m_audioSampleRate / m_inputSampleRate;
     if (m_inputWriteOffset >= (double)m_inputBufferSize) {
         m_inputWriteOffset -= (double)m_inputBufferSize;
     }
 
     for (int i = 0; i < m_inputChannelCount; ++i) {
-        RingBuffer<float> &buffer = m_inputChannels[i].data;
-        const double lastInputSample = m_inputChannels[i].lastInputSample;
-        const size_t baseIndex = buffer.writeIndex();
-        const double distance =
-            inputDistance(m_inputWriteOffset, m_lastInputSampleOffset);
-        double s =
-            inputDistance(baseIndex, m_lastInputSampleOffset);
-        for (; s <= distance; s += 1.0) {
-            if (s >= m_inputBufferSize) s -= m_inputBufferSize;
-
-            const double f = s / distance;
-            const double sample = lastInputSample * (1 - f) + data[i] * f;
-
-            buffer.write(m_filters[i].antialiasing.fast_f(static_cast<float>(sample)));
-        }
-
-        m_inputChannels[i].lastInputSample = data[i];
+        InputChannel &channel = m_inputChannels[i];
+        writeStream(channel, Stream_Pressure, exhaust[i].pressure);
+        writeStream(channel, Stream_Turbulence, exhaust[i].turbulence);
+        writeStream(channel, Stream_TurbulenceFrequency, exhaust[i].turbulenceFrequency);
+        writeStream(channel, Stream_PulseMagnitude, exhaust[i].pulseMagnitude);
+        writeStream(channel, 4, 0.0);
     }
+
+    InputChannel &bay = m_inputChannels[m_inputChannelCount];
+    writeStream(bay, Stream_Intake, engineBay.intake);
+    writeStream(bay, Stream_Combustion, engineBay.combustion);
+    writeStream(bay, Stream_Valvetrain, engineBay.valvetrain);
+    writeStream(bay, Stream_IntakeTurbulence, engineBay.intakeTurbulence);
+    writeStream(bay, Stream_Activity, engineBay.activity);
 
     m_lastInputSampleOffset = m_inputWriteOffset;
 }
 
 void Synthesizer::endInputBlock() {
-    std::unique_lock<std::mutex> lk(m_inputLock); 
+    std::unique_lock<std::mutex> lk(m_inputLock);
 
-    for (int i = 0; i < m_inputChannelCount; ++i) {
-        m_inputChannels[i].data.removeBeginning(m_inputSamplesRead);
+    for (int i = 0; i < m_inputChannelCount + 1; ++i) {
+        for (int s = 0; s < StreamCount; ++s) {
+            m_inputChannels[i].data[s].removeBeginning(m_inputSamplesRead);
+        }
     }
 
     if (m_inputChannelCount != 0) {
-        m_latency = m_inputChannels[0].data.size();
+        m_latency = m_inputChannels[0].data[Stream_Pressure].size();
     }
-    
+
     m_inputSamplesRead = 0;
     m_processed = false;
 
@@ -224,28 +412,31 @@ void Synthesizer::renderAudio() {
 
     m_cv0.wait(lk0, [this] {
         const bool inputAvailable =
-            m_inputChannels[0].data.size() > 0
+            m_inputChannels[0].data[Stream_Pressure].size() > 0
             && m_audioBuffer.size() < 2000;
         return !m_run || (inputAvailable && !m_processed);
     });
 
     const int n = std::min(
         std::max(0, 2000 - (int)m_audioBuffer.size()),
-        (int)m_inputChannels[0].data.size());
+        (int)m_inputChannels[0].data[Stream_Pressure].size());
 
-    for (int i = 0; i < m_inputChannelCount; ++i) {
-        m_inputChannels[i].data.read(n, m_inputChannels[i].transferBuffer);
+    for (int i = 0; i < m_inputChannelCount + 1; ++i) {
+        for (int s = 0; s < StreamCount; ++s) {
+            m_inputChannels[i].data[s].read(n, m_inputChannels[i].transferBuffer[s]);
+        }
     }
-    
+
     m_inputSamplesRead = n;
     m_processed = true;
+    m_renderParameters = m_audioParameters;
 
     lk0.unlock();
 
     for (int i = 0; i < m_inputChannelCount; ++i) {
         m_filters[i].airNoiseLowPass.setCutoffFrequency(
-            static_cast<float>(m_audioParameters.airNoiseFrequencyCutoff), m_audioSampleRate);
-        m_filters[i].jitterFilter.setJitterScale(m_audioParameters.inputSampleNoise);
+            static_cast<float>(m_renderParameters.airNoiseFrequencyCutoff), m_audioSampleRate);
+        m_filters[i].jitterFilter.setJitterScale(m_renderParameters.inputSampleNoise);
     }
 
     for (int i = 0; i < n; ++i) {
@@ -278,48 +469,215 @@ void Synthesizer::setInputSampleRate(double sampleRate) {
     }
 }
 
+void Synthesizer::renderEngineBay(
+    int inputSample,
+    const AudioParameters &params,
+    float *intake,
+    float *mechanical)
+{
+    EngineBayFilters &b = *m_engineBayFilters;
+    const InputChannel &bay = m_inputChannels[m_inputChannelCount];
+
+    *intake = 0.0f;
+    *mechanical = 0.0f;
+
+    if (params.intakeVolume > 0) {
+        // Induction pulses radiated from the air inlet, shaped by the airbox
+        const float x_in = bay.transferBuffer[Stream_Intake][inputSample];
+        const float x = b.intakeHighPass.process(x_in - b.intakeDcFilter.fast_f(x_in));
+        const float dx = b.intakeDerivative.f(x);
+
+        float y = x + IntakeDerivativeMix * dx;
+        y = b.intakeBody.process(y);
+        y = b.intakeResonance.process(y);
+
+        // Air rushing past the throttle plate / into the filter
+        const float t =
+            b.intakeTurbulenceEnvelope.process(
+                std::max(0.0f, bay.transferBuffer[Stream_IntakeTurbulence][inputSample]));
+        b.intakeNoiseFilter.process(b.noise.gaussian());
+        y += IntakeHissGain * t * b.intakeNoiseFilter.band();
+
+        *intake = y;
+    }
+
+    if (params.mechanicalVolume > 0) {
+        // Combustion pressure rise transmitted through the block
+        float c = bay.transferBuffer[Stream_Combustion][inputSample];
+        c = b.combustionHighPass[0].process(c);
+        c = b.combustionHighPass[1].process(c);
+        const float block =
+            b.blockResonance[0].process(c)
+            + 0.8f * b.blockResonance[1].process(c)
+            + 0.5f * b.blockResonance[2].process(c)
+            + 0.25f * c;
+
+        // Valves hitting their seats. Each impact excites the head with a
+        // short burst of noise rather than a pure impulse, so every tick is
+        // slightly different (a clatter instead of a ringing tone).
+        const float v = std::abs(bay.transferBuffer[Stream_Valvetrain][inputSample]);
+        b.valveEnvelope = std::max(v, b.valveEnvelope * b.valveDecay);
+        const float excitation = 2.5f * b.valveEnvelope * b.noise.gaussian();
+        const float ticks =
+            b.valveResonance[0].process(excitation)
+            + 0.6f * b.valveResonance[1].process(excitation);
+
+        *mechanical = BlockGain * block + ValveTickGain * ticks;
+    }
+}
+
 int16_t Synthesizer::renderAudio(int inputSample) {
-    const float airNoise = m_audioParameters.airNoise;
-    const float dF_F_mix = m_audioParameters.dF_F_mix;
-    const float convAmount = m_audioParameters.convolution;
+    const AudioParameters &params = m_renderParameters;
+    const float airNoise = params.airNoise;
+    const float dF_F_mix = params.dF_F_mix;
+    const float convAmount = params.convolution;
+    const float fs = m_audioSampleRate;
+
+    const bool updateFilters = (m_filterUpdateCounter++ & 7) == 0;
 
     float signal = 0;
     for (int i = 0; i < m_inputChannelCount; ++i) {
-        const float r_0 = 2.0 * ((double)rand() / RAND_MAX) - 1.0;
+        ProcessingFilters &filters = m_filters[i];
+        const InputChannel &channel = m_inputChannels[i];
 
-        const float jitteredSample =
-            m_filters[i].jitterFilter.fast_f(m_inputChannels[i].transferBuffer[inputSample]);
+        const float pressure = channel.transferBuffer[Stream_Pressure][inputSample];
+        const float jitteredSample = filters.jitterFilter.fast_f(pressure);
 
         const float f_in = jitteredSample;
-        const float f_dc = m_filters[i].inputDcFilter.fast_f(f_in);
+        const float f_dc = filters.inputDcFilter.fast_f(f_in);
         const float f = f_in - f_dc;
-        const float f_p = m_filters[i].derivative.f(f_in);
+        const float f_p = filters.derivative.f(f_in);
 
-        const float noise = 2.0 * ((double)rand() / RAND_MAX) - 1.0;
-        const float r =
-            m_filters->airNoiseLowPass.fast_f(noise);
+        const float noise = filters.noise.uniform();
+        const float r = filters.airNoiseLowPass.fast_f(noise);
         const float r_mixed =
             airNoise * r + (1 - airNoise);
 
         float v_in =
             f_p * dF_F_mix
             + f * r_mixed * (1 - dF_F_mix);
-        if (fpclassify(v_in) == FP_SUBNORMAL) {
+
+        // Turbulent flow noise ("rasp"). The gas jet through each exhaust
+        // valve is noisy; how noisy depends on its dynamic pressure, and its
+        // pitch follows the gas velocity (Strouhal scaling). The physics
+        // side sends the share of the pulse energy that comes from valves
+        // in blowdown (depth, 0..1). The noise is scaled by the peak of the
+        // radiated pulse itself, so it is timed with every exhaust event
+        // and sits at the same relative level for every engine, whatever
+        // the pipe sizes, audio_volume or simulation frequency.
+        if (params.exhaustRasp > 0) {
+            const float turbulence = filters.turbulenceEnvelope.process(
+                std::max(0.0f, channel.transferBuffer[Stream_Turbulence][inputSample]));
+            const float magnitude = filters.pulseMagnitudeEnvelope.process(
+                std::max(0.0f, channel.transferBuffer[Stream_PulseMagnitude][inputSample]));
+            const float depth = audio_dsp::clamp01(turbulence / std::max(magnitude, 1e-30f));
+
+            const float frequency = clamp(
+                filters.turbulenceFrequency.process(
+                    channel.transferBuffer[Stream_TurbulenceFrequency][inputSample]),
+                150.0f, 4000.0f);
+
+            if (updateFilters) {
+                filters.turbulenceFilter.setParameters(frequency, RaspQ, fs);
+            }
+
+            const float pulse = std::abs(f_p * dF_F_mix + f * (1 - dF_F_mix));
+            filters.pulsePeak = (pulse > filters.pulsePeak)
+                ? pulse
+                : filters.pulsePeak + (pulse - filters.pulsePeak) * filters.pulsePeakRelease;
+
+            // Band limited noise normalized to unit RMS
+            filters.turbulenceFilter.process(filters.noise.gaussian());
+            const float normalization =
+                std::sqrt(fs / (static_cast<float>(constants::pi) * RaspQ * frequency));
+
+            v_in += params.exhaustRasp * RaspGain
+                * depth * filters.pulsePeak
+                * normalization * filters.turbulenceFilter.band();
+        }
+
+        if (std::fpclassify(v_in) == FP_SUBNORMAL) {
             v_in = 0;
         }
 
         const float v =
-            convAmount * m_filters[i].convolution.f(v_in)
+            convAmount * filters.convolution.f(v_in)
             + (1 - convAmount) * v_in;
 
         signal += v;
     }
 
+    float intake = 0.0f, mechanical = 0.0f;
+    renderEngineBay(inputSample, params, &intake, &mechanical);
+
+    // Level each layer against its own history, then mix
+    m_exhaustBus.p_compression = params.levelerCompression;
+    m_intakeBus.p_compression = params.levelerCompression;
+    m_mechanicalBus.p_compression = params.levelerCompression;
+    m_exhaustBus.p_target = m_intakeBus.p_target = m_mechanicalBus.p_target = params.levelerTarget;
+
+    // The soft clip bounds the start-up transient, when a bus has no history
+    // yet and its gain is still very high.
+    const float busKnee = params.levelerTarget;
+    const float busCeiling = 2.0f * params.levelerTarget;
+    // The compressors only learn the engine's level while it is turning.
+    // A stopped (or jammed) engine produces only numerical residue, which
+    // must not be amplified to full scale.
+    const bool active = m_engineBayFilters->activity.process(
+        m_inputChannels[m_inputChannelCount].transferBuffer[Stream_Activity][inputSample]) > 0.5f;
+
+    signal = params.exhaustVolume
+        * audio_dsp::softClip(m_exhaustBus.process(signal, active), busKnee, busCeiling);
+    if (params.intakeVolume > 0) {
+        signal += params.intakeVolume * IntakeMix
+            * audio_dsp::softClip(m_intakeBus.process(intake, active), busKnee, busCeiling);
+    }
+
+    if (params.mechanicalVolume > 0) {
+        signal += params.mechanicalVolume * MechanicalMix
+            * audio_dsp::softClip(m_mechanicalBus.process(mechanical, active), busKnee, busCeiling);
+    }
+
     signal = m_antialiasing.fast_f(signal);
 
-    m_levelingFilter.p_target = m_audioParameters.levelerTarget;
-    const float v_leveled = m_levelingFilter.f(signal) * m_audioParameters.volume;
-    int r_int = std::lround(v_leveled);
+    // Final automatic gain: keeps different engines at a similar loudness
+    // without flattening the difference between idle and full load.
+    m_levelingFilter.p_target = params.levelerTarget;
+    m_levelingFilter.p_maxLevel = params.levelerMaxGain;
+    m_levelingFilter.p_minLevel = params.levelerMinGain;
+    const float v_leveled = m_levelingFilter.process(signal, active) * params.volume;
+
+    // Look-ahead peak limiter followed by a soft clipper instead of the
+    // original hard clipping at the int16 limits.
+    const float delayed = m_limiterDelay[m_limiterIndex];
+    m_limiterDelay[m_limiterIndex] = v_leveled;
+    m_limiterIndex = (m_limiterIndex + 1) % LimiterLookahead;
+
+    const float a = std::abs(v_leveled);
+    const float requiredGain = (a > LimiterThreshold) ? LimiterThreshold / a : 1.0f;
+    if (requiredGain <= m_limiterHoldGain) {
+        m_limiterHoldGain = requiredGain;
+        m_limiterHold = LimiterLookahead;
+    }
+    else if (m_limiterHold > 0) {
+        --m_limiterHold;
+    }
+    else {
+        m_limiterHoldGain = requiredGain;
+    }
+
+    if (m_limiterHoldGain < m_limiterGain) {
+        // Attack: reach the required gain within the look-ahead window
+        m_limiterGain += (m_limiterHoldGain - m_limiterGain) * (5.0f / LimiterLookahead);
+    }
+    else {
+        m_limiterGain += (m_limiterHoldGain - m_limiterGain) * m_limiterRelease;
+    }
+
+    const float limited = audio_dsp::softClip(
+        delayed * m_limiterGain, SoftClipKnee, SoftClipCeiling);
+
+    int r_int = std::lround(limited);
     if (r_int > INT16_MAX) {
         r_int = INT16_MAX;
     }

@@ -90,6 +90,10 @@ private node _engine => __engine_sim__engine {
     input hf_gain [float];
     input jitter [float];
     input noise [float];
+    input exhaust_rasp [float];
+    input intake_sound [float];
+    input mechanical_sound [float];
+    input afterfire [float];
 
     alias output __out [engine_channel];
 }
@@ -115,6 +119,12 @@ public node engine {
     input jitter: 0.5;
     input noise: 1.0;
 
+    // Sound layers (1.0 = default, 0.0 = off)
+    input exhaust_rasp: 1.0;      // turbulent exhaust flow noise (rasp/crackle under load)
+    input intake_sound: 1.0;      // induction pulses + throttle air noise
+    input mechanical_sound: 1.0;  // combustion knock through the block + valve ticks
+    input afterfire: 0.25;        // chance of pops/burbles when lifting off at high rpm
+
     alias output __out [_engine]:
         _engine(
             name: name,
@@ -132,7 +142,11 @@ public node engine {
             simulation_frequency: simulation_frequency,
             hf_gain: hf_gain,
             jitter: jitter,
-            noise: noise
+            noise: noise,
+            exhaust_rasp: exhaust_rasp,
+            intake_sound: intake_sound,
+            mechanical_sound: mechanical_sound,
+            afterfire: afterfire
         );
 }
 

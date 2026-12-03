@@ -485,6 +485,9 @@ void EngineSimApplication::loadEngine(
     audioParams.inputSampleNoise = static_cast<float>(engine->getInitialJitter());
     audioParams.airNoise = static_cast<float>(engine->getInitialNoise());
     audioParams.dF_F_mix = static_cast<float>(engine->getInitialHighFrequencyGain());
+    audioParams.exhaustRasp = static_cast<float>(engine->getInitialExhaustRasp());
+    audioParams.intakeVolume = static_cast<float>(engine->getInitialIntakeVolume());
+    audioParams.mechanicalVolume = static_cast<float>(engine->getInitialMechanicalVolume());
     m_simulator->synthesizer().setAudioParameters(audioParams);
 
     for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
@@ -744,6 +747,55 @@ void EngineSimApplication::processEngineInput() {
         fineControlInUse = true;
 
         m_infoCluster->setLogMessage("[B] - Set high freq. noise to " + std::to_string(audioParams.inputSampleNoise));
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::K)) {
+        const double rate = fineControlMode
+            ? 0.01
+            : 0.1;
+
+        Synthesizer::AudioParameters audioParams = m_simulator->synthesizer().getAudioParameters();
+        audioParams.exhaustRasp = clamp(audioParams.exhaustRasp + mouseWheelDelta * rate * dt, 0.0, 4.0);
+
+        m_simulator->synthesizer().setAudioParameters(audioParams);
+        fineControlInUse = true;
+
+        m_infoCluster->setLogMessage("[K] - Set exhaust rasp to " + std::to_string(audioParams.exhaustRasp));
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::J)) {
+        const double rate = fineControlMode
+            ? 0.01
+            : 0.1;
+
+        Synthesizer::AudioParameters audioParams = m_simulator->synthesizer().getAudioParameters();
+        audioParams.intakeVolume = clamp(audioParams.intakeVolume + mouseWheelDelta * rate * dt, 0.0, 4.0);
+
+        m_simulator->synthesizer().setAudioParameters(audioParams);
+        fineControlInUse = true;
+
+        m_infoCluster->setLogMessage("[J] - Set intake sound to " + std::to_string(audioParams.intakeVolume));
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::L)) {
+        const double rate = fineControlMode
+            ? 0.01
+            : 0.1;
+
+        Synthesizer::AudioParameters audioParams = m_simulator->synthesizer().getAudioParameters();
+        audioParams.mechanicalVolume = clamp(audioParams.mechanicalVolume + mouseWheelDelta * rate * dt, 0.0, 4.0);
+
+        m_simulator->synthesizer().setAudioParameters(audioParams);
+        fineControlInUse = true;
+
+        m_infoCluster->setLogMessage("[L] - Set mechanical sound to " + std::to_string(audioParams.mechanicalVolume));
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::O)) {
+        const double rate = fineControlMode
+            ? 0.01
+            : 0.1;
+
+        m_iceEngine->setAfterfire(clamp(m_iceEngine->getAfterfire() + mouseWheelDelta * rate * dt, 0.0, 4.0));
+        fineControlInUse = true;
+
+        m_infoCluster->setLogMessage("[O] - Set afterfire (pops) to " + std::to_string(m_iceEngine->getAfterfire()));
     }
     else if (m_engine.IsKeyDown(ysKey::Code::N)) {
         const double rate = fineControlMode

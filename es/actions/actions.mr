@@ -236,3 +236,14 @@ public node add_gear {
 public node set_transmission => __engine_sim__set_transmission {
     input transmission [transmission];
 }
+
+// Same as the newer engine-sim releases: lets a script end with
+// run(engine: ..., transmission: ..., vehicle: ...)
+public node run {
+    input engine;
+    input transmission;
+    input vehicle;
+    set_engine(engine)
+    set_transmission(transmission)
+    set_vehicle(vehicle)
+}

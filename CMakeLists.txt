@@ -124,6 +124,7 @@ add_library(engine-sim STATIC
     include/standard_valvetrain.h
     include/starter_motor.h
     include/synthesizer.h
+    include/audio_dsp.h
     include/throttle.h
     include/transmission.h
     include/units.h

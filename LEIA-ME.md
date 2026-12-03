@@ -1,0 +1,108 @@
+# Engine Sim: som mais realista
+
+Modificação do sintetizador de áudio do Engine Sim (base: `ange-yaghi/engine-sim`, commit `85f7c3b`).
+Os scripts `.mr` existentes continuam funcionando. Os parâmetros novos são opcionais.
+
+## O que mudou
+
+| Problema no original | O que foi feito |
+|---|---|
+| Som abafado: filtro fixo em 1,9 kHz no sinal da física | O corte agora acompanha a frequência da simulação (até 5,5 kHz). Há também um zero exato na metade da frequência da simulação, para não vazar apito numérico. |
+| Sem "rasp" | Ruído de turbulência do gás saindo pelas válvulas de escape. A força dele vem da pressão dinâmica do jato, e o tom vem da velocidade do gás (número de Strouhal). O nível é calculado em relação ao próprio pulso do escape, então fica consistente entre motores pequenos e grandes. Some em marcha lenta e no alívio, e cresce com carga e rotação. |
+| Faltam camadas | **Admissão:** pulsos dos runners mais o chiado do ar passando pela borboleta. **Mecânica:** pressão de combustão transmitida pelo bloco mais o estalo das válvulas assentando (cada estalo é diferente, sem tom metálico fixo). **Estouros (afterfire):** ao aliviar em alta rotação com o escape quente. |
+| Tudo com o mesmo volume e "bombeando": o AGC original reajustava o ganho a cada 23 ms | Cada camada tem um compressor próprio, mais um compressor mestre suave. A plena carga fica cerca de 14 dB mais alta que a marcha lenta, como num motor de verdade. |
+| Clipping duro: 2 a 3,5% das amostras cortadas | Limitador com look-ahead mais saturação suave: 0% de clipping nos 8 motores testados. |
+| Som "digital" | O `rand()` no thread de áudio foi trocado por um gerador próprio, rápido e sem travas. |
+| Motor parado ou travado gerando chiado | Os compressores só se calibram enquanto o motor gira (acima de ~75 rpm). Motor parado = silêncio. |
+
+Bugs corrigidos no caminho:
+- `lastValveLift[8]` estourava em motores com mais de 8 cilindros.
+- Filtros de atraso do escape estavam fixos em 10 kHz.
+- O filtro de ruído usava sempre o canal 0.
+- Vazamento de memória no `JitterFilter`.
+- Crash no `ConvolutionFilter` sem impulse response.
+- Erro de digitação em `ring_buffer.h`.
+
+## Scripts que terminam com `run(...)`
+
+Os scripts do formato mais novo terminam com `run(engine: ..., transmission: ..., vehicle: ...)`. O nó `run` foi adicionado em `es/actions/actions.mr`, então esses scripts carregam direto neste build (no commit original ele não existia).
+
+## Parâmetros novos no script (nó `engine`)
+
+```
+engine engine(
+    name: "Meu V8",
+    // ... seus parâmetros de sempre ...
+    exhaust_rasp: 1.0,       // turbulência do escape (0 = desliga, 2 = dobro, até 4)
+    intake_sound: 1.0,       // som da admissão (0 = desliga)
+    mechanical_sound: 1.0,   // bloco + válvulas (0 = desliga)
+    afterfire: 0.25          // estouros ao aliviar (0 = nunca, 1 = bastante, até 4)
+)
+```
+
+O `hf_gain`, o `noise` e o `jitter` continuam funcionando como antes.
+
+## Teclas novas no jogo (segure e gire o scroll; Espaço = ajuste fino)
+
+| Tecla | Ajusta |
+|---|---|
+| K | Rasp (turbulência do escape) |
+| J | Som da admissão |
+| L | Som mecânico |
+| O | Afterfire (estouros) |
+
+## Dicas para os seus motores
+
+- **Tom do rasp:** depende do diâmetro do runner de escape (`exhaust_runner_cross_section_area` no cylinder head) e da velocidade do gás. Runner menor ou rotação maior deixa o rasp mais agudo.
+- **Impulse response = abafador.** `mild_exhaust_0` abafa bastante o rasp. `minimal_muffling_01`, `minimal_muffling_03` e `sharp_0` deixam o som bem mais aberto.
+- **Afterfire:** 0 para carro de rua original, 0,5 a 1 para preparado ou de corrida.
+- **Marcha lenta mais baixa que a plena carga** é intencional. Para subir o volume geral, use Z + scroll.
+- A calibração do volume se ajusta sozinha na primeira acelerada. Por isso, a marcha lenta logo após a partida pode soar mais alta por alguns segundos.
+
+## Como compilar (Windows + Visual Studio)
+
+O zip tem só os arquivos alterados. As dependências (o `delta-studio` tem ~800 MB) vêm do repositório original.
+
+1. Instale CMake, Visual Studio (C++ para desktop), SDL2, SDL2_image, Boost e Flex/Bison (ex.: `win_flex_bison`), todos no PATH.
+2. Clone o original com os submódulos:
+   ```
+   git clone --recurse-submodules https://github.com/ange-yaghi/engine-sim
+   cd engine-sim
+   git checkout 85f7c3b
+   ```
+3. Extraia o zip **por cima** da pasta `engine-sim`, substituindo os arquivos. Uma alternativa é aplicar o patch com `git apply mudancas.patch`.
+4. Compile:
+   ```
+   mkdir build
+   cd build
+   cmake ..
+   cmake --build . --config Release
+   ```
+5. Rode o projeto `engine-sim-app`. Se faltar DLL (SDL2 etc.), copie para a pasta do `.exe`.
+
+> Observação: o núcleo da simulação e o sintetizador foram compilados e testados aqui (Linux/clang, com AddressSanitizer). A interface Windows (DirectX) não pôde ser compilada neste ambiente. As mudanças nela são pequenas (`src/engine_sim_application.cpp`). Se der algum erro de compilação, me mande a mensagem.
+
+## Usando o código da Community Edition?
+
+Se você compila a partir do fork *Community Edition* em vez do repositório original, aplique o `mudancas.patch` (ou copie os arquivos). Se o fork tiver mudado os mesmos arquivos, pode ser preciso juntar algumas partes à mão. Os arquivos centrais são `src/synthesizer.cpp`, `include/synthesizer.h`, `include/audio_dsp.h`, `src/leveling_filter.cpp` e `src/piston_engine_simulator.cpp`.
+
+## Renderizador offline (opcional)
+
+O `tools/offline_render` roda a física e o sintetizador sem a interface e grava um `.wav` com um cenário fixo de 20 s: partida, marcha lenta, aceleradas, pull no dinamômetro e alívio. Serve para comparar versões de um motor sem precisar jogar. Foi testado no Linux/clang. No Windows deve funcionar com o mesmo CMake, mas não foi testado.
+
+```
+cmake -S tools/offline_render -B build-offline -DCMAKE_BUILD_TYPE=Release
+cmake --build build-offline -j
+cd assets
+../build-offline/engine-sim-render engines/atg-video-2/07_gm_ls.mr v8.wav full
+```
+
+Cenários disponíveis: `full`, `idle`, `pull`. Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`. Por exemplo, `ES_RASP=0` desliga o rasp.
+
+## Arquivos alterados
+
+- **Novos:** `include/audio_dsp.h`, `tools/offline_render/*`, `LEIA-ME.md`
+- **Áudio:** `include/synthesizer.h`, `src/synthesizer.cpp`, `include/leveling_filter.h`, `src/leveling_filter.cpp`, `src/piston_engine_simulator.cpp`, `include/piston_engine_simulator.h`, `include/delay_filter.h`, `src/convolution_filter.cpp`, `src/jitter_filter.cpp`, `include/ring_buffer.h`
+- **Parâmetros:** `include/engine.h`, `src/engine.cpp`, `scripting/include/engine_node.h`, `es/objects/objects.mr`, `es/actions/actions.mr` (nó `run`)
+- **Interface:** `src/engine_sim_application.cpp` (teclas K/J/L/O e parâmetros do script), `README.md` (tabela de teclas), `CMakeLists.txt`
+- **Portabilidade** (sem efeito no Windows): `include/gas_system.h`, `src/connecting_rod.cpp`, `scripting/include/object_reference_node.h`

@@ -13,6 +13,7 @@
 #include "derivative_filter.h"
 #include "vehicle_drag_constraint.h"
 #include "delay_filter.h"
+#include "audio_dsp.h"
 
 #include "scs.h"
 
@@ -48,7 +49,27 @@ class PistonEngineSimulator : public Simulator {
         virtual void writeToSynthesizer() override;
 
     protected:
+        void initializeDelayFilters(double simulationFrequency);
+        double updateAfterfire(int cylinder, bool exhaustValveOpened, double popScale);
+
+        struct AfterfireState {
+            int remainingSteps = 0;
+            int lengthSteps = 0;
+            double amplitude = 0.0;
+        };
+
+    protected:
         DelayFilter *m_delayFilters;
+        DelayFilter *m_turbulenceDelayFilters;
+        DelayFilter *m_turbulenceFrequencyDelayFilters;
+        double m_delayFilterFrequency;
+
+        Synthesizer::ExhaustInput *m_exhaustInputStaging;
+        double *m_lastExhaustValveLift;
+        double *m_lastIntakeValveLift;
+        AfterfireState *m_afterfire;
+        double m_exhaustHeat;
+        audio_dsp::NoiseGenerator m_afterfireNoise;
 
         atg_scs::FixedPositionConstraint *m_crankConstraints;
         atg_scs::ClutchConstraint *m_crankshaftLinks;
@@ -65,7 +86,6 @@ class PistonEngineSimulator : public Simulator {
         Transmission *m_transmission;
         Vehicle *m_vehicle;
 
-        double *m_exhaustFlowStagingBuffer;
 
         int m_fluidSimulationSteps;
 };
