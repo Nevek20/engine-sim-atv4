@@ -13,6 +13,11 @@ Os scripts `.mr` existentes continuam funcionando. Os parâmetros novos são opc
 | Tudo com o mesmo volume e "bombeando": o AGC original reajustava o ganho a cada 23 ms | Cada camada tem um compressor próprio, mais um compressor mestre suave. A plena carga fica um pouco mais alta que a marcha lenta. Quando nada queima (alívio em alta, corte do limitador de giro), o escape real cai cerca de 20 dB: o compressor do escape preenche esse buraco rápido, então o som não some na alta. |
 | Clipping duro: 2 a 3,5% das amostras cortadas | Limitador com look-ahead mais saturação suave: 0% de clipping nos 8 motores testados. |
 | Som "digital" | O `rand()` no thread de áudio foi trocado por um gerador próprio, rápido e sem travas. |
+| O escape não tinha "corpo": o som saía direto do cilindro para o microfone | **Tubo de escape:** o pulso vai e volta dentro do tubo (do coletor até a ponteira), e o tubo "canta" nas próprias ressonâncias. O tom acompanha a temperatura do gás: sobe quando o escape esquenta e desce devagar quando esfria. |
+| Todos os cilindros iam direto para o mesmo tubo | **Coletor por cilindro:** cada cano do coletor é simulado com o próprio eco. No coletor, parte do pulso segue para o escape, parte entra nos canos dos outros cilindros e parte volta até a válvula. Canos de comprimentos diferentes dão a cada motor um timbre próprio. Os atrasos usam a velocidade do som do gás quente, não mais a do ar frio (343 m/s). |
+| Toda explosão era igual à anterior (só a força variava, e só em baixa) | **Variação de combustão:** a chama de cada ciclo nasce um pouco mais rápida ou mais lenta, o que muda o momento e a força da explosão. É forte em marcha lenta e pequena em alta, e explosões lentas tendem a ser mais fracas. Cada cilindro também tem uma pequena diferença própria de mistura, como num motor de verdade. |
+| Estouros com som de "estalo" e mais frequentes em motores com muitos cilindros | Estouros mais encorpados (6 a 20 ms), com a mesma frequência por segundo em qualquer número de cilindros. |
+| Convolução (o "abafador", `impulse_response`) pesada: ~10 mil multiplicações por amostra | Convolução por FFT, sem atraso e com o mesmo resultado: 32× mais rápida. |
 | Motor parado ou travado gerando chiado | Os compressores só se calibram enquanto o motor gira (acima de ~75 rpm). Motor parado = silêncio. A partida (só o motor de arranque) também não entra na calibração, então não sai no volume máximo. |
 
 Bugs corrigidos no caminho:
@@ -36,7 +41,8 @@ engine engine(
     exhaust_rasp: 1.0,       // aspereza do escape (0 = desliga, 2 = dobro, até 4)
     intake_sound: 0.0,       // som da admissão (padrão: desligado)
     mechanical_sound: 0.0,   // bloco + válvulas (padrão: desligado)
-    afterfire: 0.25          // estouros ao aliviar (0 = nunca, 1 = bastante, até 4)
+    afterfire: 0.25,         // estouros ao aliviar (0 = nunca, 1 = bastante, até 4)
+    exhaust_resonance: 1.0   // eco do tubo de escape e do coletor (0 = desliga, até 1.5)
 )
 ```
 
@@ -50,6 +56,7 @@ O `hf_gain`, o `noise` e o `jitter` continuam funcionando como antes.
 | J | Som da admissão |
 | L | Som mecânico |
 | O | Afterfire (estouros) |
+| P | Ressonância do tubo de escape e do coletor |
 
 ## Dicas para os seus motores
 
@@ -58,6 +65,7 @@ O `hf_gain`, o `noise` e o `jitter` continuam funcionando como antes.
 - **Tom do rasp:** depende do diâmetro do runner de escape (`exhaust_runner_cross_section_area` no cylinder head) e da velocidade do gás. Runner menor ou rotação maior deixa o rasp mais agudo.
 - **Impulse response = abafador.** `mild_exhaust_0` abafa bastante o rasp. `minimal_muffling_01`, `minimal_muffling_03` e `sharp_0` deixam o som bem mais aberto.
 - **Afterfire:** 0 para carro de rua original, 0,5 a 1 para preparado ou de corrida.
+- **Tubo de escape e coletor:** `exhaust_resonance` 0 desliga os ecos (som mais "seco", como antes), 1 é o padrão e 1,5 deixa o tubo do escape bem marcado. O eco dos canos do coletor fica no máximo em 1, para não virar apito. O comprimento vem de `primary_tube_length`, do `primary_length` de cada cilindro e do `length` do `exhaust_system`. Canos de comprimentos diferentes deixam o som mais irregular.
 - **Marcha lenta mais baixa que a plena carga** é intencional. Para subir o volume geral, use Z + scroll.
 - A calibração do volume se ajusta sozinha na primeira acelerada. Por isso, a marcha lenta logo após a partida pode soar mais alta por alguns segundos.
 
@@ -99,12 +107,13 @@ cd assets
 ../build-offline/engine-sim-render engines/atg-video-2/07_gm_ls.mr v8.wav full
 ```
 
-Cenários disponíveis: `full`, `idle`, `pull`. Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`. Por exemplo, `ES_RASP=0` desliga o rasp.
+Cenários disponíveis: `full`, `idle`, `pull`. Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`. Por exemplo, `ES_RASP=0` desliga o rasp.
 
 ## Arquivos alterados
 
 - **Novos:** `include/audio_dsp.h`, `tools/offline_render/*`, `LEIA-ME.md`
-- **Áudio:** `include/synthesizer.h`, `src/synthesizer.cpp`, `include/leveling_filter.h`, `src/leveling_filter.cpp`, `src/piston_engine_simulator.cpp`, `include/piston_engine_simulator.h`, `include/delay_filter.h`, `src/convolution_filter.cpp`, `src/jitter_filter.cpp`, `include/ring_buffer.h`
+- **Áudio:** `include/synthesizer.h`, `src/synthesizer.cpp`, `include/leveling_filter.h`, `src/leveling_filter.cpp`, `src/piston_engine_simulator.cpp`, `include/piston_engine_simulator.h`, `include/delay_filter.h`, `include/convolution_filter.h`, `src/convolution_filter.cpp`, `src/jitter_filter.cpp`, `include/ring_buffer.h`
+- **Combustão:** `include/combustion_chamber.h`, `src/combustion_chamber.cpp`
 - **Parâmetros:** `include/engine.h`, `src/engine.cpp`, `scripting/include/engine_node.h`, `es/objects/objects.mr`, `es/actions/actions.mr` (nó `run`)
-- **Interface:** `src/engine_sim_application.cpp` (teclas K/J/L/O e parâmetros do script), `README.md` (tabela de teclas), `CMakeLists.txt`
+- **Interface:** `src/engine_sim_application.cpp` (teclas K/J/L/O/P e parâmetros do script), `README.md` (tabela de teclas), `CMakeLists.txt`
 - **Portabilidade** (sem efeito no Windows): `include/gas_system.h`, `src/connecting_rod.cpp`, `scripting/include/object_reference_node.h`

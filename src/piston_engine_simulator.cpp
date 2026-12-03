@@ -9,22 +9,34 @@
 #include <assert.h>
 #include <chrono>
 #include <set>
+#include <vector>
+
+namespace {
+    // Header primaries (digital waveguides at the simulation rate)
+    constexpr float HeaderValveClosedReflection = 0.9f; // closed valve: rigid end
+    constexpr float HeaderValveOpenReflection = 0.5f;   // open valve: the cylinder soaks up part of it
+    constexpr float HeaderLoss = 0.92f;                 // wall friction, per pass
+    constexpr double HeaderLossCutoff = 3000.0;         // [Hz] friction takes the highs
+    constexpr double HeaderValveSmoothing = 0.0005;     // [s]
+    constexpr double HeaderHeatingTime = 0.8;           // [s]
+    constexpr double HeaderCoolingTime = 3.0;           // [s]
+}
 
 PistonEngineSimulator::PistonEngineSimulator() {
     m_engine = nullptr;
     m_transmission = nullptr;
     m_vehicle = nullptr;
-    m_delayFilters = nullptr;
+    m_headers = nullptr;
+    m_exhaustAcoustics = nullptr;
+    m_acousticsFrequency = 0.0;
+    m_headerResonance = 1.0f;
+    m_acousticsCounter = 0;
 
     m_crankConstraints = nullptr;
     m_cylinderWallConstraints = nullptr;
     m_linkConstraints = nullptr;
     m_crankshaftFrictionConstraints = nullptr;
     m_crankshaftLinks = nullptr;
-
-    m_turbulenceDelayFilters = nullptr;
-    m_turbulenceFrequencyDelayFilters = nullptr;
-    m_delayFilterFrequency = 0.0;
 
     m_exhaustInputStaging = nullptr;
     m_lastExhaustValveLift = nullptr;
@@ -43,9 +55,8 @@ PistonEngineSimulator::~PistonEngineSimulator() {
     assert(m_linkConstraints == nullptr);
     assert(m_crankshaftFrictionConstraints == nullptr);
     assert(m_exhaustInputStaging == nullptr);
-    assert(m_delayFilters == nullptr);
-    assert(m_turbulenceDelayFilters == nullptr);
-    assert(m_turbulenceFrequencyDelayFilters == nullptr);
+    assert(m_headers == nullptr);
+    assert(m_exhaustAcoustics == nullptr);
 }
 
 void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Transmission *transmission) {
@@ -66,9 +77,8 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
     m_linkConstraints = new atg_scs::LinkConstraint[linkCount];
     m_crankshaftFrictionConstraints = new atg_scs::RotationFrictionConstraint[crankCount];
     m_crankshaftLinks = new atg_scs::ClutchConstraint[crankCount - 1];
-    m_delayFilters = new DelayFilter[cylinderCount];
-    m_turbulenceDelayFilters = new DelayFilter[cylinderCount];
-    m_turbulenceFrequencyDelayFilters = new DelayFilter[cylinderCount];
+    m_headers = new HeaderPipe[cylinderCount];
+    m_exhaustAcoustics = new ExhaustAcoustics[m_engine->getExhaustSystemCount()];
     m_lastExhaustValveLift = new double[cylinderCount];
     m_lastIntakeValveLift = new double[cylinderCount];
     m_afterfire = new AfterfireState[cylinderCount];
@@ -260,33 +270,76 @@ void PistonEngineSimulator::placeAndInitialize() {
         );
     }
 
-    initializeDelayFilters(getSimulationFrequency());
+    initializeAcoustics(getSimulationFrequency());
 
     m_engine->getIgnitionModule()->reset();
 
     m_exhaustInputStaging = new Synthesizer::ExhaustInput[m_engine->getExhaustSystemCount()];
 }
 
-void PistonEngineSimulator::initializeDelayFilters(double simulationFrequency) {
-    // The delay filters run at the simulation rate. They used to be
-    // initialized with a fixed 10 kHz rate, which halved the exhaust delays
-    // of engines simulated at 20 kHz.
+void PistonEngineSimulator::initializeAcoustics(double simulationFrequency) {
+    // The delays run at the simulation rate, so they are rebuilt (and
+    // cleared) whenever the simulation frequency changes.
     const int cylinderCount = m_engine->getCylinderCount();
+    const int exhaustSystemCount = m_engine->getExhaustSystemCount();
+    const double slowestSound = 300.0; // [m/s], cold air with some margin
+
+    for (int i = 0; i < exhaustSystemCount; ++i) {
+        ExhaustSystem *exhaust = m_engine->getExhaustSystem(i);
+        ExhaustAcoustics &acoustics = m_exhaustAcoustics[i];
+        acoustics = ExhaustAcoustics();
+        acoustics.length = units::convert(exhaust->getLength(), units::m);
+        acoustics.areaSum = units::convert(exhaust->getCollectorCrossSectionArea(), units::m2);
+
+        const int maxDelay = static_cast<int>(acoustics.length * simulationFrequency / slowestSound) + 8;
+        acoustics.pressure.initialize(maxDelay);
+        acoustics.pulse.initialize(maxDelay);
+        acoustics.turbulence.initialize(maxDelay);
+        acoustics.turbulenceFrequency.initialize(maxDelay);
+    }
+
+    std::vector<double> primaryArea(exhaustSystemCount, 0.0);
+    std::vector<int> primaries(exhaustSystemCount, 0);
     for (int i = 0; i < cylinderCount; ++i) {
         Piston *piston = m_engine->getChamber(i)->getPiston();
         CylinderHead *head = m_engine->getChamber(i)->getCylinderHead();
         ExhaustSystem *exhaust = head->getExhaustSystem(piston->getCylinderIndex());
-        const double exhaustLength =
-            head->getHeaderPrimaryLength(piston->getCylinderIndex())
-            + exhaust->getLength();
-        const double speedOfSound = 343.0 * units::m / units::sec;
-        const double delay = exhaustLength / speedOfSound;
-        m_delayFilters[i].initialize(delay, simulationFrequency);
-        m_turbulenceDelayFilters[i].initialize(delay, simulationFrequency);
-        m_turbulenceFrequencyDelayFilters[i].initialize(delay, simulationFrequency);
+
+        // Same primary tube as the physics: the system's primary tube plus
+        // this cylinder's own extra length
+        HeaderPipe &header = m_headers[i];
+        header = HeaderPipe();
+        header.length = units::convert(
+            exhaust->getPrimaryTubeLength() + head->getHeaderPrimaryLength(piston->getCylinderIndex()),
+            units::m);
+        header.area = units::convert(head->getExhaustRunnerCrossSectionArea(), units::m2);
+
+        const int maxDelay = static_cast<int>(header.length * simulationFrequency / slowestSound) + 8;
+        header.forward.initialize(maxDelay);
+        header.backward.initialize(maxDelay);
+        header.pulse.initialize(maxDelay);
+        header.turbulence.initialize(maxDelay);
+        header.turbulenceFrequency.initialize(maxDelay);
+
+        const int system = exhaust->getIndex();
+        m_exhaustAcoustics[system].areaSum += header.area;
+        primaryArea[system] += header.area;
+        ++primaries[system];
     }
 
-    m_delayFilterFrequency = simulationFrequency;
+    // Scattering junction: a wave arriving from a primary passes on with
+    // T = 2 A / sum(A) (to the collector and to every other primary) and
+    // bounces back with T - 1. The output is normalized by T, so the direct
+    // path has unit gain and the sound level is unchanged.
+    for (int i = 0; i < exhaustSystemCount; ++i) {
+        ExhaustAcoustics &acoustics = m_exhaustAcoustics[i];
+        if (primaries[i] > 0 && primaryArea[i] > 0 && acoustics.areaSum > 0) {
+            const double meanArea = primaryArea[i] / primaries[i];
+            acoustics.directGain = acoustics.areaSum / (2.0 * meanArea);
+        }
+    }
+
+    m_acousticsFrequency = simulationFrequency;
 }
 
 void PistonEngineSimulator::placeCylinder(int i) {
@@ -410,9 +463,8 @@ void PistonEngineSimulator::destroy() {
     if (m_crankshaftFrictionConstraints != nullptr) delete[] m_crankshaftFrictionConstraints;
     if (m_exhaustInputStaging != nullptr) delete[] m_exhaustInputStaging;
     if (m_system != nullptr) delete m_system;
-    if (m_delayFilters != nullptr) delete[] m_delayFilters;
-    if (m_turbulenceDelayFilters != nullptr) delete[] m_turbulenceDelayFilters;
-    if (m_turbulenceFrequencyDelayFilters != nullptr) delete[] m_turbulenceFrequencyDelayFilters;
+    if (m_headers != nullptr) delete[] m_headers;
+    if (m_exhaustAcoustics != nullptr) delete[] m_exhaustAcoustics;
     if (m_lastExhaustValveLift != nullptr) delete[] m_lastExhaustValveLift;
     if (m_lastIntakeValveLift != nullptr) delete[] m_lastIntakeValveLift;
     if (m_afterfire != nullptr) delete[] m_afterfire;
@@ -427,9 +479,8 @@ void PistonEngineSimulator::destroy() {
     m_vehicle = nullptr;
     m_transmission = nullptr;
     m_engine = nullptr;
-    m_delayFilters = nullptr;
-    m_turbulenceDelayFilters = nullptr;
-    m_turbulenceFrequencyDelayFilters = nullptr;
+    m_headers = nullptr;
+    m_exhaustAcoustics = nullptr;
     m_lastExhaustValveLift = nullptr;
     m_lastIntakeValveLift = nullptr;
     m_afterfire = nullptr;
@@ -477,8 +528,15 @@ double PistonEngineSimulator::updateAfterfire(int cylinder, bool exhaustValveOpe
 }
 
 void PistonEngineSimulator::writeToSynthesizer() {
-    if (getSimulationFrequency() != m_delayFilterFrequency) {
-        initializeDelayFilters(getSimulationFrequency());
+    if (getSimulationFrequency() != m_acousticsFrequency) {
+        initializeAcoustics(getSimulationFrequency());
+    }
+
+    // Header reflections follow the exhaust resonance setting (P key), capped
+    // at 1: the waveguide network must lose energy on every round trip.
+    if ((m_acousticsCounter++ & 255) == 0) {
+        m_headerResonance = static_cast<float>(
+            clamp(static_cast<double>(synthesizer().getAudioParameters().exhaustResonance), 0.0, 1.0));
     }
 
     const int exhaustSystemCount = m_engine->getExhaustSystemCount();
@@ -495,6 +553,47 @@ void PistonEngineSimulator::writeToSynthesizer() {
     const double rpm = m_engine->getRpm();
     const int cylinderCount = m_engine->getCylinderCount();
     const int intakeCount = m_engine->getIntakeCount();
+
+    // Speed of sound in the exhaust. The simulated gas does not lose heat to
+    // the walls and gets far too hot (2000+ K) under load; real exhaust gas
+    // is ~500 K at idle and up to ~1200 K near the valves at full load.
+    const double sampleRate = 1.0 / timestep;
+    for (int i = 0; i < exhaustSystemCount; ++i) {
+        ExhaustAcoustics &acoustics = m_exhaustAcoustics[i];
+        const double T = m_engine->getExhaustSystem(i)->getSystem()->temperature();
+        const double tau = (T > acoustics.temperature) ? HeaderHeatingTime : HeaderCoolingTime;
+        acoustics.temperature += (T - acoustics.temperature) * (1.0 - std::exp(-timestep / tau));
+
+        const double excess = std::max(0.0, acoustics.temperature - 300.0);
+        const double heating = 1.0 - std::exp(-excess / 900.0);
+        const double headerGas = 300.0 + 900.0 * heating;
+        const double pipeGas = 300.0 + 750.0 * heating;
+        acoustics.headerDelayPerMeter = static_cast<float>(sampleRate / (19.6 * std::sqrt(headerGas)));
+        acoustics.pipeDelayPerMeter = static_cast<float>(sampleRate / (19.6 * std::sqrt(pipeGas)));
+        acoustics.junctionPressure = 0.0f;
+    }
+
+    // Waves reaching the collectors
+    for (int i = 0; i < cylinderCount; ++i) {
+        Piston *piston = m_engine->getPiston(i);
+        CylinderHead *head = m_engine->getHead(piston->getCylinderBank()->getIndex());
+        ExhaustAcoustics &acoustics =
+            m_exhaustAcoustics[head->getExhaustSystem(piston->getCylinderIndex())->getIndex()];
+        HeaderPipe &header = m_headers[i];
+        header.arrival = header.forward.read(static_cast<float>(header.length) * acoustics.headerDelayPerMeter);
+        acoustics.junctionPressure += static_cast<float>(header.area) * header.arrival;
+    }
+
+    for (int i = 0; i < exhaustSystemCount; ++i) {
+        ExhaustAcoustics &acoustics = m_exhaustAcoustics[i];
+        acoustics.junctionPressure = (acoustics.areaSum > 0)
+            ? static_cast<float>(2.0 * acoustics.junctionPressure / acoustics.areaSum)
+            : 0.0f;
+    }
+
+    const float headerLossCoefficient = static_cast<float>(
+        1.0 - std::exp(-2.0 * constants::pi * std::min(HeaderLossCutoff, 0.45 * sampleRate) * timestep));
+    const float valveSmoothing = static_cast<float>(1.0 - std::exp(-timestep / HeaderValveSmoothing));
 
     // Manifold absolute pressure (relative to atmosphere) is used as the
     // engine load for the afterfire model.
@@ -603,18 +702,39 @@ void PistonEngineSimulator::writeToSynthesizer() {
             * exhaust->getAudioVolume() / cylinderCount
             * (1 / (exhaustLength * exhaustLength));
 
-        const double delayedExhaustPulse =
-            m_delayFilters[i].fast_f(gain * exhaustPressure);
-        const double delayedTurbulence =
-            m_turbulenceDelayFilters[i].fast_f(gain * turbulence);
-        const double delayedTurbulenceFrequency =
-            m_turbulenceFrequencyDelayFilters[i].fast_f(gain * turbulence * turbulenceFrequency);
+        // Header primary: the pulse runs down to the collector, where part
+        // of it carries on, part spills into the other primaries and part
+        // bounces back up to the valve, which reflects it again (strongly
+        // when closed). The echoes give each header its own colour.
+        {
+            HeaderPipe &header = m_headers[i];
+            ExhaustAcoustics &acoustics = m_exhaustAcoustics[exhaust->getIndex()];
+            const float delay = static_cast<float>(header.length) * acoustics.headerDelayPerMeter;
 
-        Synthesizer::ExhaustInput &input = m_exhaustInputStaging[exhaust->getIndex()];
-        input.pressure += scale * delayedExhaustPulse;
-        input.pulseMagnitude += scale * std::abs(delayedExhaustPulse);
-        input.turbulence += scale * delayedTurbulence;
-        input.turbulenceFrequency += scale * delayedTurbulenceFrequency;
+            const float reflected = acoustics.junctionPressure - header.arrival;
+            header.reflectionLowPass += headerLossCoefficient * (reflected - header.reflectionLowPass);
+
+            const float valveArrival = header.backward.read(delay);
+            header.backward.push(m_headerResonance * HeaderLoss * header.reflectionLowPass);
+
+            const float valveTarget = (exhaustLift > liftThreshold)
+                ? HeaderValveOpenReflection
+                : HeaderValveClosedReflection;
+            header.valveReflection += valveSmoothing * (valveTarget - header.valveReflection);
+
+            const float source = static_cast<float>(gain * scale * exhaustPressure);
+            header.forward.push(source + header.valveReflection * valveArrival);
+
+            // The rasp inputs travel with the pulse (no echoes)
+            Synthesizer::ExhaustInput &input = m_exhaustInputStaging[exhaust->getIndex()];
+            input.pulseMagnitude += header.pulse.read(delay);
+            input.turbulence += header.turbulence.read(delay);
+            input.turbulenceFrequency += header.turbulenceFrequency.read(delay);
+            header.pulse.push(std::abs(source));
+            header.turbulence.push(static_cast<float>(gain * scale * turbulence));
+            header.turbulenceFrequency.push(
+                static_cast<float>(gain * scale * turbulence * turbulenceFrequency));
+        }
 
         // Induction pulses: gas velocity in the intake runner converted to an
         // acoustic pressure (rho * c * v). A closed throttle blocks most of
@@ -640,6 +760,27 @@ void PistonEngineSimulator::writeToSynthesizer() {
         }
 
         engineBayScale += scale;
+    }
+
+    // Collector to tailpipe
+    for (int i = 0; i < exhaustSystemCount; ++i) {
+        ExhaustAcoustics &acoustics = m_exhaustAcoustics[i];
+        Synthesizer::ExhaustInput &input = m_exhaustInputStaging[i];
+        const float delay = static_cast<float>(acoustics.length) * acoustics.pipeDelayPerMeter;
+
+        const float pressure = acoustics.pressure.read(delay);
+        const float pulse = acoustics.pulse.read(delay);
+        const float turbulence = acoustics.turbulence.read(delay);
+        const float turbulenceFrequency = acoustics.turbulenceFrequency.read(delay);
+        acoustics.pressure.push(static_cast<float>(acoustics.junctionPressure * acoustics.directGain));
+        acoustics.pulse.push(static_cast<float>(input.pulseMagnitude));
+        acoustics.turbulence.push(static_cast<float>(input.turbulence));
+        acoustics.turbulenceFrequency.push(static_cast<float>(input.turbulenceFrequency));
+
+        input.pressure = pressure;
+        input.pulseMagnitude = pulse;
+        input.turbulence = turbulence;
+        input.turbulenceFrequency = turbulenceFrequency;
     }
 
     for (int i = 0; i < exhaustSystemCount; ++i) {

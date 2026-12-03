@@ -286,6 +286,59 @@ namespace audio_dsp {
         float m_lowPassCoefficient = 1.0f;
     };
 
+    // Delay line with a fractional, time-varying delay (4-point Hermite).
+    // Read before pushing the current sample: read(d) returns the sample
+    // pushed d steps ago. The delay must be at least 3 samples.
+    class DelayLine {
+    public:
+        void initialize(int maxDelaySamples) {
+            int size = 8;
+            while (size < maxDelaySamples + 8) size <<= 1;
+            m_buffer.assign(size, 0.0f);
+            m_mask = size - 1;
+            m_write = 0;
+        }
+
+        float getMaxDelay() const { return static_cast<float>(m_mask) - 4.0f; }
+
+        inline float read(float delay) const {
+            if (m_buffer.empty()) return 0.0f;
+            const float maxDelay = getMaxDelay();
+            delay = (delay < 3.0f) ? 3.0f : (delay > maxDelay) ? maxDelay : delay;
+
+            const float position = static_cast<float>(m_write) - delay;
+            const float floorPosition = std::floor(position);
+            const float t = position - floorPosition;
+            const int i = static_cast<int>(floorPosition);
+
+            const float y0 = m_buffer[(i - 1) & m_mask];
+            const float y1 = m_buffer[i & m_mask];
+            const float y2 = m_buffer[(i + 1) & m_mask];
+            const float y3 = m_buffer[(i + 2) & m_mask];
+
+            const float c1 = 0.5f * (y2 - y0);
+            const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+            return ((c3 * t + c2) * t + c1) * t + y1;
+        }
+
+        inline void push(float x) {
+            if (m_buffer.empty()) return;
+            if (std::fpclassify(x) == FP_SUBNORMAL) x = 0.0f;
+            m_buffer[m_write & m_mask] = x;
+            m_write = (m_write + 1) & m_mask;
+        }
+
+        void reset() {
+            std::fill(m_buffer.begin(), m_buffer.end(), 0.0f);
+        }
+
+    private:
+        std::vector<float> m_buffer;
+        int m_mask = 0;
+        int m_write = 0;
+    };
+
 } /* namespace audio_dsp */
 
 #endif /* ATG_ENGINE_SIM_AUDIO_DSP_H */

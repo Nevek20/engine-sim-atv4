@@ -38,7 +38,7 @@ The UI is extremely minimalistic and there are only a few controls used to inter
 | V + Scroll | Low frequency noise |
 | B + Scroll | High frequency noise |
 | K + Scroll | Exhaust rasp (turbulence noise) |
-| P + Scroll | Exhaust pipe resonance |
+| P + Scroll | Exhaust pipe and header resonance |
 | J + Scroll | Intake sound |
 | L + Scroll | Mechanical sound (block, valvetrain) |
 | O + Scroll | Afterfire (pops on overrun) |

@@ -11,7 +11,20 @@
 
 #include <cmath>
 
+namespace {
+    // Cycle-to-cycle variation of the flame speed (standard deviation of its
+    // logarithm): ~3% at high rpm, ~12% with weak turbulence (idle).
+    constexpr double CycleSpeedVariationMin = 0.03;
+    constexpr double CycleSpeedVariationMax = 0.12;
+    // Correlation between a slow flame and a weak burn
+    constexpr double CycleCorrelation = 0.6;
+    // Cylinder-to-cylinder spread of the flame speed (+/-)
+    constexpr double CylinderFlameSpeedSpread = 0.03;
+}
+
 CombustionChamber::CombustionChamber() {
+    m_randomState = 1;
+    m_flameSpeedBias = 1.0;
     m_crankcasePressure = 0.0;
     m_piston = nullptr;
     m_head = nullptr;
@@ -44,12 +57,40 @@ CombustionChamber::~CombustionChamber() {
     assert(m_pressure == nullptr);
 }
 
+double CombustionChamber::randomUniform() {
+    // xorshift32, in (0, 1)
+    uint32_t x = m_randomState;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    m_randomState = x;
+    return (static_cast<double>(x >> 8) + 0.5) / 16777216.0;
+}
+
+double CombustionChamber::randomGaussian() {
+    const double u1 = randomUniform();
+    const double u2 = randomUniform();
+    return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * constants::pi * u2);
+}
+
 void CombustionChamber::initialize(const Parameters &params) {
     m_piston = params.Piston;
     m_head = params.Head;
     m_fuel = params.Fuel;
     m_crankcasePressure = params.CrankcasePressure;
     m_meanPistonSpeedToTurbulence = params.MeanPistonSpeedToTurbulence;
+
+    // Each cylinder gets its own random sequence (the same on every run).
+    // Its mixture and flame kernel also differ a little from the others',
+    // as on any real engine (carburetors and manifolds don't feed every
+    // cylinder alike).
+    m_randomState =
+        0x9E3779B9u ^ static_cast<uint32_t>(
+            (m_piston->getCylinderBank()->getIndex() + 1) * 7919
+            + (m_piston->getCylinderIndex() + 1) * 104729);
+    if (m_randomState == 0) m_randomState = 1;
+    for (int i = 0; i < 16; ++i) randomUniform();
+    m_flameSpeedBias = 1.0 + CylinderFlameSpeedSpread * (2.0 * randomUniform() - 1.0);
 
     m_pistonSpeed = new double[StateSamples];
     m_pressure = new double[StateSamples];
@@ -206,20 +247,43 @@ void CombustionChamber::ignite() {
             1.0 - (
                 clamp(turbulence / maxTurbulenceEffect)
                 * clamp(1 - dilution / maxDilutionEffect));
+
+        // Cycle-to-cycle variation. The early flame kernel grows faster or
+        // slower from one cycle to the next, which moves the pressure peak
+        // and changes how much of the charge burns: the irregular "lope" of
+        // an idling engine. It is strongest with weak turbulence and lots
+        // of exhaust gas left in the cylinder (idle, big cams) and small at
+        // high rpm. Slow cycles also tend to be weak ones.
+        const double kernel = randomGaussian();
+        const double other = randomGaussian();
+        const double correlated =
+            CycleCorrelation * kernel
+            + std::sqrt(1 - CycleCorrelation * CycleCorrelation) * other;
+        // Uniform in 0..1, as before, so the average efficiency is unchanged
+        const double u = 0.5 * std::erfc(-correlated / std::sqrt(2.0));
+
         const double rand_s =
             lowEfficiencyAttenuation
-            * ((1 - randomness) + randomness * ((double)rand() / RAND_MAX));
+            * ((1 - randomness) + randomness * u);
         const double efficiencyAttenuation =
             (mixingFactor * rand_s + (1 - mixingFactor));
         m_flameEvent.efficiency =
             efficiencyAttenuation * maxBurningEfficiency;
+
+        const double sigma =
+            CycleSpeedVariationMin
+            + (CycleSpeedVariationMax - CycleSpeedVariationMin) * mixingFactor;
+        const double speedVariation =
+            clamp(std::exp(sigma * kernel), 0.5, 2.0);
+
         m_flameEvent.flameSpeed = m_fuel->flameSpeed(
             turbulence,
             afr,
             m_system.temperature(),
             m_system.pressure(),
             calculateFiringPressure(),
-            units::pressure(160, units::psi));
+            units::pressure(160, units::psi))
+            * speedVariation * m_flameSpeedBias;
     }
 }
 

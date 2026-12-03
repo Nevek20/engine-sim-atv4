@@ -9,6 +9,8 @@
 #include "units.h"
 #include "fuel.h"
 
+#include <cstdint>
+
 class Engine;
 class CombustionChamber : public atg_scs::ForceGenerator {
     public:
@@ -113,6 +115,12 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         static constexpr int StateSamples = 256;
 
         bool m_litLastFrame;
+
+        // Cycle-to-cycle combustion variation (per cylinder, deterministic)
+        double randomUniform();
+        double randomGaussian();
+        uint32_t m_randomState;
+        double m_flameSpeedBias;
 
         Piston *m_piston;
         CylinderHead *m_head;

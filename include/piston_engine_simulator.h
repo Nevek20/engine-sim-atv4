@@ -49,8 +49,38 @@ class PistonEngineSimulator : public Simulator {
         virtual void writeToSynthesizer() override;
 
     protected:
-        void initializeDelayFilters(double simulationFrequency);
+        void initializeAcoustics(double simulationFrequency);
         double updateAfterfire(int cylinder, bool exhaustValveOpened, double popScale);
+
+        // Header primary of one cylinder: pressure waves travel from the
+        // exhaust valve to the collector and back (digital waveguide).
+        struct HeaderPipe {
+            audio_dsp::DelayLine forward;              // valve -> collector
+            audio_dsp::DelayLine backward;             // collector -> valve
+            audio_dsp::DelayLine pulse;                // |pulse|, for the rasp depth
+            audio_dsp::DelayLine turbulence;
+            audio_dsp::DelayLine turbulenceFrequency;
+            double length = 0.0;                       // valve to collector [m]
+            double area = 0.0;                         // [m^2]
+            float arrival = 0.0f;                      // forward wave at the collector
+            float reflectionLowPass = 0.0f;
+            float valveReflection = 0.9f;
+        };
+
+        // Collector junction and the pipe from there to the tailpipe
+        struct ExhaustAcoustics {
+            audio_dsp::DelayLine pressure;
+            audio_dsp::DelayLine pulse;
+            audio_dsp::DelayLine turbulence;
+            audio_dsp::DelayLine turbulenceFrequency;
+            double length = 0.0;                       // collector to tailpipe [m]
+            double areaSum = 0.0;                      // all branches at the collector
+            double directGain = 1.0;                   // direct path normalized to unity
+            double temperature = 300.0;                // smoothed gas temperature [K]
+            float headerDelayPerMeter = 0.0f;          // [samples / m]
+            float pipeDelayPerMeter = 0.0f;
+            float junctionPressure = 0.0f;
+        };
 
         struct AfterfireState {
             int remainingSteps = 0;
@@ -60,10 +90,11 @@ class PistonEngineSimulator : public Simulator {
         };
 
     protected:
-        DelayFilter *m_delayFilters;
-        DelayFilter *m_turbulenceDelayFilters;
-        DelayFilter *m_turbulenceFrequencyDelayFilters;
-        double m_delayFilterFrequency;
+        HeaderPipe *m_headers;
+        ExhaustAcoustics *m_exhaustAcoustics;
+        double m_acousticsFrequency;
+        float m_headerResonance;
+        int m_acousticsCounter;
 
         Synthesizer::ExhaustInput *m_exhaustInputStaging;
         double *m_lastExhaustValveLift;
