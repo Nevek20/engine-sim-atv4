@@ -554,7 +554,9 @@ void PistonEngineSimulator::writeToSynthesizer() {
                 const double depth = jet / (jet + referenceJet);
 
                 turbulence = depth * std::abs(exhaustPressure);
-                turbulenceFrequency = 0.15 * velocity / diameter;
+                // Strouhal number 0.15 on the thickness of the jet through
+                // the valve curtain, about a quarter of the port diameter.
+                turbulenceFrequency = 0.15 * velocity / (0.25 * diameter);
             }
 
             turbulence += 0.5 * std::abs(pop);
@@ -608,7 +610,7 @@ void PistonEngineSimulator::writeToSynthesizer() {
         Synthesizer::ExhaustInput &input = m_exhaustInputStaging[i];
         const double reference = 1E-9 + 1E-3 * std::abs(input.pressure);
         input.turbulenceFrequency =
-            (input.turbulenceFrequency + reference * 400.0) / (input.turbulence + reference);
+            (input.turbulenceFrequency + reference * 1600.0) / (input.turbulence + reference);
     }
 
     // Air rushing through the throttle / into the air filter
@@ -636,8 +638,13 @@ void PistonEngineSimulator::writeToSynthesizer() {
             * std::tanh(intakeTurbulence * (0.4 + 0.6 * restriction) / saturation);
     }
 
-    // Engine turning (cranking at >= ~100 rpm or running)
-    engineBay.activity = clamp((std::abs(rpm) - 50.0) / 50.0, 0.0, 1.0);
+    // 0 = stopped, 0.5 = turned by the starter only, 1 = running (or driven
+    // by the dyno). The starter only pushes, so an engine that has fired
+    // outruns it.
+    const double turning = clamp((std::abs(rpm) - 50.0) / 50.0, 0.0, 1.0);
+    const bool cranking = m_starterMotor.m_enabled
+        && std::abs(rpm) < 1.3 * units::toRpm(std::abs(m_starterMotor.m_rotationSpeed));
+    engineBay.activity = cranking ? 0.5 * turning : turning;
 
     synthesizer().writeInput(m_exhaustInputStaging, engineBay);
 }

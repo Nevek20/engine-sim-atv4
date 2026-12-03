@@ -24,11 +24,26 @@ class LevelingFilter : public Filter {
 
         void setSampleRate(float sampleRate);
 
-        virtual float f(float sample) { return process(sample, true); }
+        enum class Learning {
+            Hold,        // keep the current calibration (engine stopped)
+            Track,       // calibrate on this signal (engine running)
+            Provisional  // starter turning the engine: until the engine has
+                         // run once, assume it will be ProvisionalHeadroom
+                         // louder than this, so cranking is not played at
+                         // full level; afterwards, keep the calibration
+        };
+
+        static constexpr float ProvisionalHeadroom = 10.0f; // +20 dB
+
+        virtual float f(float sample) { return process(sample, Learning::Track); }
 
         // track = false: keep the current level calibration (used while the
         // engine is stopped, so silence/numerical residue is not amplified)
-        float process(float sample, bool track);
+        float process(float sample, bool track) {
+            return process(sample, track ? Learning::Track : Learning::Hold);
+        }
+
+        float process(float sample, Learning learning);
 
         float getAttenuation() const { return m_attenuation; }
 

@@ -16,8 +16,15 @@ namespace {
     // relative to the exhaust pressure signal, which keeps them consistent
     // with existing engine scripts (audio_volume, impulse responses, etc.).
     // Rasp level relative to the peak of the radiated exhaust pulse
-    constexpr float RaspGain = 1.5f;
+    constexpr float RaspGain = 0.75f;
     constexpr float RaspQ = 0.7f;
+    // The rasp sits in the 1-6 kHz band. Below ~1 kHz, pulse-modulated noise
+    // reads as a "raspberry" (fart) instead of an exhaust.
+    constexpr float RaspMinFrequency = 1000.0f;
+    constexpr float RaspMaxFrequency = 6000.0f;
+    // Short release: the noise comes in bursts locked to each exhaust pulse,
+    // so it rides on the firing rhythm instead of becoming a steady hiss.
+    constexpr float RaspRelease = 0.0015f;
     constexpr float IntakeDerivativeMix = 0.0006f;
     constexpr float IntakeHissGain = 0.35f;
     constexpr float BlockGain = 0.3f;
@@ -130,10 +137,10 @@ void Synthesizer::initialize(const Parameters &p) {
         // Turbulence bursts last a few milliseconds per exhaust event
         f.turbulenceEnvelope.setCutoff(300.0f, fs);
         f.pulseMagnitudeEnvelope.setCutoff(300.0f, fs);
-        f.pulsePeakRelease = 1.0f - std::exp(-1.0f / (0.004f * fs));
+        f.pulsePeakRelease = 1.0f - std::exp(-1.0f / (RaspRelease * fs));
         f.turbulenceFrequency.setCutoff(40.0f, fs);
-        f.turbulenceFrequency.reset(800.0f);
-        f.turbulenceFilter.setParameters(800.0f, 0.7f, fs);
+        f.turbulenceFrequency.reset(1600.0f);
+        f.turbulenceFilter.setParameters(1600.0f, RaspQ, fs);
         f.noise.seed(0x1234567u + 7919u * i);
     }
 
@@ -575,7 +582,7 @@ int16_t Synthesizer::renderAudio(int inputSample) {
             const float frequency = clamp(
                 filters.turbulenceFrequency.process(
                     channel.transferBuffer[Stream_TurbulenceFrequency][inputSample]),
-                150.0f, 4000.0f);
+                RaspMinFrequency, RaspMaxFrequency);
 
             if (updateFilters) {
                 filters.turbulenceFilter.setParameters(frequency, RaspQ, fs);
@@ -627,19 +634,27 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     // The compressors only learn the engine's level while it is turning.
     // A stopped (or jammed) engine produces only numerical residue, which
     // must not be amplified to full scale.
-    const bool active = m_engineBayFilters->activity.process(
-        m_inputChannels[m_inputChannelCount].transferBuffer[Stream_Activity][inputSample]) > 0.5f;
+    // Activity: 0 = stopped, 0.5 = starter cranking, 1 = running.
+    const float activity = m_engineBayFilters->activity.process(
+        m_inputChannels[m_inputChannelCount].transferBuffer[Stream_Activity][inputSample]);
+    const bool active = activity > 0.25f;
+    // Intake and mechanical layers have no compression, so calibrating them
+    // on the starter would play the cranking at full level.
+    using Learning = LevelingFilter::Learning;
+    const Learning layerLearning = (activity > 0.75f)
+        ? Learning::Track
+        : (active ? Learning::Provisional : Learning::Hold);
 
     signal = params.exhaustVolume
         * audio_dsp::softClip(m_exhaustBus.process(signal, active), busKnee, busCeiling);
     if (params.intakeVolume > 0) {
         signal += params.intakeVolume * IntakeMix
-            * audio_dsp::softClip(m_intakeBus.process(intake, active), busKnee, busCeiling);
+            * audio_dsp::softClip(m_intakeBus.process(intake, layerLearning), busKnee, busCeiling);
     }
 
     if (params.mechanicalVolume > 0) {
         signal += params.mechanicalVolume * MechanicalMix
-            * audio_dsp::softClip(m_mechanicalBus.process(mechanical, active), busKnee, busCeiling);
+            * audio_dsp::softClip(m_mechanicalBus.process(mechanical, layerLearning), busKnee, busCeiling);
     }
 
     signal = m_antialiasing.fast_f(signal);

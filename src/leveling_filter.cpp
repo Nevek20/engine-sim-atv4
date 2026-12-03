@@ -48,11 +48,20 @@ void LevelingFilter::setSampleRate(float sampleRate) {
     m_maxLongTermRelease = coefficient(300.0f);
 }
 
-float LevelingFilter::process(float sample, bool track) {
+float LevelingFilter::process(float sample, Learning learning) {
     const float a = std::abs(sample);
 
     m_peak += ((a > m_peak) ? m_attack : m_release) * (a - m_peak);
-    if (track) {
+    if (learning == Learning::Provisional && m_maxLongTermPeak <= 0.0f) {
+        // Never calibrated on a running engine: rough estimate only. It does
+        // not touch m_maxLongTermPeak, so it is replaced as soon as the
+        // engine runs and gets louder than the estimate.
+        const float estimate = ProvisionalHeadroom * a;
+        if (estimate > m_longTermPeak) {
+            m_longTermPeak += m_attack * (estimate - m_longTermPeak);
+        }
+    }
+    else if (learning == Learning::Track) {
         m_longTermPeak += ((a > m_longTermPeak) ? m_attack : m_longTermRelease) * (a - m_longTermPeak);
 
         m_maxLongTermPeak = (m_longTermPeak > m_maxLongTermPeak)

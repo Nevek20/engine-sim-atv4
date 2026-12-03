@@ -76,7 +76,7 @@ class Synthesizer {
             double combustion = 0.0;            // Sum of cylinder pressures (block radiated noise)
             double valvetrain = 0.0;            // Valve seating impulses
             double intakeTurbulence = 0.0;      // Flow noise through the throttle/air inlet
-            double activity = 1.0;              // 0 = engine stopped, 1 = turning (cranking or running)
+            double activity = 1.0;              // 0 = stopped, 0.5 = starter cranking, 1 = running
         };
 
         static constexpr int StreamCount = 5;
