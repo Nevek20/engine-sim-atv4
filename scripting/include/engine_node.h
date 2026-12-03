@@ -165,6 +165,7 @@ namespace es_script {
             addInput("jitter", &m_parameters.initialJitter);
             addInput("noise", &m_parameters.initialNoise);
             addInput("exhaust_rasp", &m_parameters.initialExhaustRasp);
+            addInput("exhaust_resonance", &m_parameters.initialExhaustResonance);
             addInput("intake_sound", &m_parameters.initialIntakeVolume);
             addInput("mechanical_sound", &m_parameters.initialMechanicalVolume);
             addInput("afterfire", &m_parameters.afterfire);

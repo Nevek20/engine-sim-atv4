@@ -8,6 +8,8 @@
 
 #include <cinttypes>
 #include <cmath>
+#include <vector>
+#include <algorithm>
 
 namespace audio_dsp {
 
@@ -178,6 +180,111 @@ namespace audio_dsp {
     inline float clamp01(float x) {
         return (x < 0.0f) ? 0.0f : (x > 1.0f) ? 1.0f : x;
     }
+
+    // Exhaust pipe as an acoustic tube (digital waveguide).
+    //
+    // The original simulation only delays the exhaust pulse by the pipe
+    // length; nothing travels back. In a real pipe each pulse reflects at
+    // the open end (inverted), travels back to the engine, reflects again
+    // and so on: the pipe rings at its quarter-wave resonances
+    // (c / 4L, 3c / 4L, ...), which depend on its length and on the speed
+    // of sound, i.e. on the gas temperature. The open end reflects the low
+    // frequencies well but lets the highs radiate out (ka ~ 1, k = 2 pi f / c,
+    // a = pipe radius), so the echoes lose their treble on every round trip.
+    //
+    //   a[n] = x[n] - g * LP( a[n - D] ),  D = 2 L / c
+    //
+    // x: pressure wave entering the pipe, a: wave reaching the open end.
+    // Buffers are allocated in initialize(), never on the audio thread.
+    class ExhaustPipe {
+    public:
+        void initialize(float sampleRate, float maxDelaySeconds = 0.1f) {
+            m_sampleRate = sampleRate;
+            int size = 4;
+            while (size < static_cast<int>(maxDelaySeconds * sampleRate) + 4) size <<= 1;
+            m_buffer.assign(size, 0.0f);
+            m_mask = size - 1;
+            m_write = 0;
+            m_lowPass = 0.0f;
+            m_delay = -1.0f;
+        }
+
+        void setGeometry(float length, float radius) {
+            m_length = (length > 0.05f) ? length : 0.05f;
+            m_radius = (radius > 0.005f) ? radius : 0.005f;
+        }
+
+        // Call at a reduced rate (e.g. every 32 samples) with the current
+        // speed of sound [m/s]. The delay glides to the new value.
+        void update(float speedOfSound) {
+            const float maxDelay = static_cast<float>(m_mask) - 4.0f;
+            float delay = 2.0f * m_length * m_sampleRate / speedOfSound;
+            delay = (delay < 3.0f) ? 3.0f : (delay > maxDelay) ? maxDelay : delay;
+            m_targetDelay = delay;
+            if (m_delay < 0.0f) m_delay = delay;
+
+            // Open end: reflection falls off above ka ~ 1
+            const float f_c = speedOfSound / (2.0f * static_cast<float>(constants::pi) * m_radius);
+            const float nyquist = 0.45f * m_sampleRate;
+            m_lowPassCoefficient =
+                1.0f - std::exp(-2.0f * static_cast<float>(constants::pi) * ((f_c < nyquist) ? f_c : nyquist) / m_sampleRate);
+        }
+
+        inline float process(float x, float feedback) {
+            if (m_buffer.empty() || m_delay < 0.0f) return x;
+
+            // Slow glide: pitch changes with temperature without zipper noise
+            m_delay += 0.0005f * (m_targetDelay - m_delay);
+
+            const float echo = read(m_delay);
+            m_lowPass += m_lowPassCoefficient * (echo - m_lowPass);
+
+            float a = x - feedback * m_lowPass;
+            if (std::fpclassify(a) == FP_SUBNORMAL) a = 0.0f;
+
+            m_buffer[m_write] = a;
+            m_write = (m_write + 1) & m_mask;
+            return a;
+        }
+
+        void reset() {
+            std::fill(m_buffer.begin(), m_buffer.end(), 0.0f);
+            m_lowPass = 0.0f;
+        }
+
+        float getDelaySeconds() const { return (m_delay > 0) ? m_delay / m_sampleRate : 0.0f; }
+
+    private:
+        // 4-point Hermite interpolation: keeps the echoes bright when the
+        // delay is fractional and moving.
+        inline float read(float delay) const {
+            const float position = static_cast<float>(m_write) - delay;
+            const float floorPosition = std::floor(position);
+            const float t = position - floorPosition;
+            const int i = static_cast<int>(floorPosition);
+
+            const float y0 = m_buffer[(i - 1) & m_mask];
+            const float y1 = m_buffer[i & m_mask];
+            const float y2 = m_buffer[(i + 1) & m_mask];
+            const float y3 = m_buffer[(i + 2) & m_mask];
+
+            const float c1 = 0.5f * (y2 - y0);
+            const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+            return ((c3 * t + c2) * t + c1) * t + y1;
+        }
+
+        std::vector<float> m_buffer;
+        int m_mask = 0;
+        int m_write = 0;
+        float m_sampleRate = 44100.0f;
+        float m_length = 1.0f;
+        float m_radius = 0.025f;
+        float m_delay = -1.0f;
+        float m_targetDelay = 0.0f;
+        float m_lowPass = 0.0f;
+        float m_lowPassCoefficient = 1.0f;
+    };
 
 } /* namespace audio_dsp */
 

@@ -47,6 +47,7 @@ class Engine : public Part {
 
             // Sound layers (see Synthesizer::AudioParameters)
             double initialExhaustRasp = 1.0;
+            double initialExhaustResonance = 1.0;
             double initialIntakeVolume = 0.0;
             double initialMechanicalVolume = 0.0;
             double afterfire = 0.25;
@@ -113,6 +114,7 @@ class Engine : public Part {
         double getInitialNoise() const { return m_initialNoise; }
         double getInitialJitter() const { return m_initialJitter; }
         double getInitialExhaustRasp() const { return m_initialExhaustRasp; }
+        double getInitialExhaustResonance() const { return m_initialExhaustResonance; }
         double getInitialIntakeVolume() const { return m_initialIntakeVolume; }
         double getInitialMechanicalVolume() const { return m_initialMechanicalVolume; }
         double getAfterfire() const { return m_afterfire; }
@@ -147,6 +149,7 @@ class Engine : public Part {
         double m_initialNoise;
         double m_initialJitter;
         double m_initialExhaustRasp;
+        double m_initialExhaustResonance;
         double m_initialIntakeVolume;
         double m_initialMechanicalVolume;
         double m_afterfire;

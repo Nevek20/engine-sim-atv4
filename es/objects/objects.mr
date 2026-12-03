@@ -91,6 +91,7 @@ private node _engine => __engine_sim__engine {
     input jitter [float];
     input noise [float];
     input exhaust_rasp [float];
+    input exhaust_resonance [float];
     input intake_sound [float];
     input mechanical_sound [float];
     input afterfire [float];
@@ -121,6 +122,7 @@ public node engine {
 
     // Sound layers (0.0 = off). Intake and mechanical are off by default.
     input exhaust_rasp: 1.0;      // turbulent exhaust flow noise (rasp/crackle under load)
+    input exhaust_resonance: 1.0; // sound bouncing inside the exhaust pipe (tube resonance)
     input intake_sound: 0.0;      // induction pulses + throttle air noise
     input mechanical_sound: 0.0;  // combustion knock through the block + valve ticks
     input afterfire: 0.25;        // chance of pops/burbles when lifting off at high rpm
@@ -144,6 +146,7 @@ public node engine {
             jitter: jitter,
             noise: noise,
             exhaust_rasp: exhaust_rasp,
+            exhaust_resonance: exhaust_resonance,
             intake_sound: intake_sound,
             mechanical_sound: mechanical_sound,
             afterfire: afterfire

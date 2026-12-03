@@ -41,6 +41,7 @@ Engine::Engine() {
     m_initialJitter = 0.5;
     m_initialNoise = 1.0;
     m_initialExhaustRasp = 1.0;
+    m_initialExhaustResonance = 1.0;
     m_initialIntakeVolume = 0.0;
     m_initialMechanicalVolume = 0.0;
     m_afterfire = 0.25;
@@ -76,6 +77,7 @@ void Engine::initialize(const Parameters &params) {
     m_initialJitter = params.initialJitter;
     m_initialNoise = params.initialNoise;
     m_initialExhaustRasp = params.initialExhaustRasp;
+    m_initialExhaustResonance = params.initialExhaustResonance;
     m_initialIntakeVolume = params.initialIntakeVolume;
     m_initialMechanicalVolume = params.initialMechanicalVolume;
     m_afterfire = params.afterfire;

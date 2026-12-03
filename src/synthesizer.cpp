@@ -17,6 +17,13 @@ namespace {
     // with existing engine scripts (audio_volume, impulse responses, etc.).
     // Rasp level relative to the peak of the radiated exhaust pulse
     constexpr float RaspGain = 0.75f;
+
+    // Exhaust pipe resonance: share of the wave that comes back from each
+    // round trip at low frequencies (open end x engine end x losses).
+    constexpr float PipeFeedback = 0.6f;
+    // Gas in the pipe heats up quickly under load and cools down slowly
+    constexpr float PipeHeatingTime = 0.8f;    // [s]
+    constexpr float PipeCoolingTime = 3.0f;    // [s]
     constexpr float RaspQ = 0.7f;
     // The rasp sits in the 1-6 kHz band. Below ~1 kHz, pulse-modulated noise
     // reads as a "raspberry" (fart) instead of an exhaust.
@@ -141,6 +148,10 @@ void Synthesizer::initialize(const Parameters &p) {
         f.turbulenceFrequency.setCutoff(40.0f, fs);
         f.turbulenceFrequency.reset(1600.0f);
         f.turbulenceFilter.setParameters(1600.0f, RaspQ, fs);
+
+        f.pipe.initialize(fs, 0.12f);
+        f.pipe.setGeometry(1.0f, 0.025f);
+        f.pipeTemperature = 300.0f;
         f.noise.seed(0x1234567u + 7919u * i);
     }
 
@@ -209,6 +220,12 @@ void Synthesizer::initialize(const Parameters &p) {
     for (int i = 0; i < m_audioBufferSize; ++i) {
         m_audioBuffer.write(0);
     }
+}
+
+void Synthesizer::setExhaustPipe(int index, float length, float radius) {
+    if (index < 0 || index >= m_inputChannelCount) return;
+    m_filters[index].pipe.setGeometry(length, radius);
+    m_filters[index].pipe.reset();
 }
 
 void Synthesizer::initializeImpulseResponse(
@@ -381,7 +398,7 @@ void Synthesizer::writeInput(const ExhaustInput *exhaust, const EngineBayInput &
         writeStream(channel, Stream_Turbulence, exhaust[i].turbulence);
         writeStream(channel, Stream_TurbulenceFrequency, exhaust[i].turbulenceFrequency);
         writeStream(channel, Stream_PulseMagnitude, exhaust[i].pulseMagnitude);
-        writeStream(channel, 4, 0.0);
+        writeStream(channel, Stream_GasTemperature, exhaust[i].gasTemperature);
     }
 
     InputChannel &bay = m_inputChannels[m_inputChannelCount];
@@ -608,6 +625,33 @@ int16_t Synthesizer::renderAudio(int inputSample) {
             v_in += params.exhaustRasp * RaspGain
                 * depth * filters.pulsePeak
                 * normalization * filters.turbulenceFilter.band();
+        }
+
+        // Exhaust pipe: the pulses bounce back and forth inside it, so it
+        // rings at its own resonances. Their pitch follows the speed of
+        // sound, i.e. the gas temperature: the note shifts up as the pipe
+        // heats under load and slowly settles back when cruising/idling.
+        if (params.exhaustResonance > 0) {
+            if (updateFilters) {
+                const float gasTemperature =
+                    channel.transferBuffer[Stream_GasTemperature][inputSample];
+                const float time = (gasTemperature > filters.pipeTemperature)
+                    ? PipeHeatingTime
+                    : PipeCoolingTime;
+                filters.pipeTemperature +=
+                    (1.0f - std::exp(-8.0f / (time * fs))) * (gasTemperature - filters.pipeTemperature);
+
+                // The simulated gas does not lose heat to the pipe walls, so
+                // it reaches unrealistic temperatures (2000+ K) under load.
+                // Real exhaust gas sits around 400 K at idle and ~1000 K at
+                // full load.
+                const float excess = std::max(0.0f, filters.pipeTemperature - 300.0f);
+                const float pipeGas = 300.0f + 750.0f * (1.0f - std::exp(-excess / 900.0f));
+                filters.pipe.update(19.6f * std::sqrt(pipeGas));
+            }
+
+            const float feedback = std::min(0.95f, PipeFeedback * params.exhaustResonance);
+            v_in = filters.pipe.process(v_in, feedback);
         }
 
         if (std::fpclassify(v_in) == FP_SUBNORMAL) {

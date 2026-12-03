@@ -241,6 +241,7 @@ int main(int argc, char **argv) {
     audioParams.dF_F_mix = static_cast<float>(engine->getInitialHighFrequencyGain());
 #ifndef ES_ORIGINAL_SYNTH
     audioParams.exhaustRasp = static_cast<float>(engine->getInitialExhaustRasp());
+    audioParams.exhaustResonance = static_cast<float>(engine->getInitialExhaustResonance());
     audioParams.intakeVolume = static_cast<float>(engine->getInitialIntakeVolume());
     audioParams.mechanicalVolume = static_cast<float>(engine->getInitialMechanicalVolume());
 #endif
@@ -252,6 +253,7 @@ int main(int argc, char **argv) {
     };
 #ifndef ES_ORIGINAL_SYNTH
     envOverride("ES_RASP", &audioParams.exhaustRasp);
+    envOverride("ES_RESONANCE", &audioParams.exhaustResonance);
     envOverride("ES_INTAKE", &audioParams.intakeVolume);
     envOverride("ES_MECH", &audioParams.mechanicalVolume);
     envOverride("ES_COMPRESSION", &audioParams.levelerCompression);
@@ -369,8 +371,9 @@ int main(int argc, char **argv) {
                 t, engine->getRpm(), c.throttle, c.dyno ? "on" : "off");
 #ifndef ES_ORIGINAL_SYNTH
             if (probe) {
-                std::printf("   rasp: F=%.0f Hz env=%.3g\n",
-                    synth.m_filters[0].turbulenceFrequency.value(), synth.m_filters[0].turbulenceEnvelope.value());
+                std::printf("   rasp: F=%.0f Hz env=%.3g  pipe: T=%.0f K round trip=%.2f ms\n",
+                    synth.m_filters[0].turbulenceFrequency.value(), synth.m_filters[0].turbulenceEnvelope.value(),
+                    synth.m_filters[0].pipeTemperature, 1000.0f * synth.m_filters[0].pipe.getDelaySeconds());
                 std::printf("   gains: exhaust=%.3g intake=%.3g mech=%.3g master=%.3g\n",
                     synth.m_exhaustBus.getAttenuation(), synth.m_intakeBus.getAttenuation(),
                     synth.m_mechanicalBus.getAttenuation(), synth.m_levelingFilter.getAttenuation());

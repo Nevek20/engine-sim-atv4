@@ -35,6 +35,11 @@ class Synthesizer {
             // under load and almost absent at idle. 0 disables it.
             float exhaustRasp = 1.0f;
 
+            // Sound waves bouncing back and forth inside the exhaust pipe
+            // (tube resonance; length and diameter come from the engine
+            // script, the pitch follows the gas temperature). 0 disables it.
+            float exhaustResonance = 1.0f;
+
             // Induction sound (intake pulses + air rushing through the
             // throttle). 0 (default) disables it.
             float intakeVolume = 0.0f;
@@ -69,6 +74,7 @@ class Synthesizer {
             double turbulence = 0.0;            // Dynamic pressure of the flow through the exhaust valves
             double turbulenceFrequency = 0.0;   // Peak frequency of the turbulent noise [Hz]
             double pulseMagnitude = 0.0;        // Sum of the magnitudes of the cylinder pulses
+            double gasTemperature = 300.0;      // Exhaust gas temperature [K]
         };
 
         // Per simulation step data for sources that are not exhaust systems
@@ -86,7 +92,8 @@ class Synthesizer {
             Stream_Pressure = 0,
             Stream_Turbulence = 1,
             Stream_TurbulenceFrequency = 2,
-            Stream_PulseMagnitude = 3
+            Stream_PulseMagnitude = 3,
+            Stream_GasTemperature = 4
         };
 
         enum EngineBayStream {
@@ -120,6 +127,9 @@ class Synthesizer {
             float pulsePeakRelease = 0.0f;
             audio_dsp::StateVariableFilter turbulenceFilter;
             audio_dsp::NoiseGenerator noise;
+
+            audio_dsp::ExhaustPipe pipe;
+            float pipeTemperature = 300.0f;
         };
 
         struct EngineBayFilters {
@@ -151,6 +161,9 @@ class Synthesizer {
             unsigned int samples,
             float volume,
             int index);
+        // Geometry of the exhaust pipe of one exhaust system [m]
+        void setExhaustPipe(int index, float length, float radius);
+
         void startAudioRenderingThread();
         void endAudioRenderingThread();
         void destroy();

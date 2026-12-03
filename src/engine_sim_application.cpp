@@ -486,6 +486,7 @@ void EngineSimApplication::loadEngine(
     audioParams.airNoise = static_cast<float>(engine->getInitialNoise());
     audioParams.dF_F_mix = static_cast<float>(engine->getInitialHighFrequencyGain());
     audioParams.exhaustRasp = static_cast<float>(engine->getInitialExhaustRasp());
+    audioParams.exhaustResonance = static_cast<float>(engine->getInitialExhaustResonance());
     audioParams.intakeVolume = static_cast<float>(engine->getInitialIntakeVolume());
     audioParams.mechanicalVolume = static_cast<float>(engine->getInitialMechanicalVolume());
     m_simulator->synthesizer().setAudioParameters(audioParams);
@@ -760,6 +761,19 @@ void EngineSimApplication::processEngineInput() {
         fineControlInUse = true;
 
         m_infoCluster->setLogMessage("[K] - Set exhaust rasp to " + std::to_string(audioParams.exhaustRasp));
+    }
+    else if (m_engine.IsKeyDown(ysKey::Code::P)) {
+        const double rate = fineControlMode
+            ? 0.01
+            : 0.1;
+
+        Synthesizer::AudioParameters audioParams = m_simulator->synthesizer().getAudioParameters();
+        audioParams.exhaustResonance = clamp(audioParams.exhaustResonance + mouseWheelDelta * rate * dt, 0.0, 1.5);
+
+        m_simulator->synthesizer().setAudioParameters(audioParams);
+        fineControlInUse = true;
+
+        m_infoCluster->setLogMessage("[P] - Set exhaust pipe resonance to " + std::to_string(audioParams.exhaustResonance));
     }
     else if (m_engine.IsKeyDown(ysKey::Code::J)) {
         const double rate = fineControlMode

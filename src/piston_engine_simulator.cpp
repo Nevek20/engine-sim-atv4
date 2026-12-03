@@ -204,6 +204,29 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
 
     placeAndInitialize();
     initializeSynthesizer();
+
+    // Exhaust pipe geometry for the synthesizer's tube resonance: from the
+    // exhaust valve (average header primary of the cylinders feeding this
+    // system) to the tailpipe.
+    for (int i = 0; i < m_engine->getExhaustSystemCount(); ++i) {
+        ExhaustSystem *exhaust = m_engine->getExhaustSystem(i);
+        double headerLength = 0.0;
+        int cylinders = 0;
+        for (int j = 0; j < m_engine->getCylinderCount(); ++j) {
+            Piston *piston = m_engine->getChamber(j)->getPiston();
+            CylinderHead *head = m_engine->getChamber(j)->getCylinderHead();
+            if (head->getExhaustSystem(piston->getCylinderIndex()) != exhaust) continue;
+            headerLength += head->getHeaderPrimaryLength(piston->getCylinderIndex());
+            ++cylinders;
+        }
+
+        const double length = exhaust->getLength() + ((cylinders > 0) ? headerLength / cylinders : 0.0);
+        const double radius = std::sqrt(exhaust->getCollectorCrossSectionArea() / constants::pi);
+        synthesizer().setExhaustPipe(
+            exhaust->getIndex(),
+            static_cast<float>(units::convert(length, units::m)),
+            static_cast<float>(units::convert(radius, units::m)));
+    }
 }
 
 double PistonEngineSimulator::getAverageOutputSignal() const {
@@ -611,6 +634,7 @@ void PistonEngineSimulator::writeToSynthesizer() {
         const double reference = 1E-9 + 1E-3 * std::abs(input.pressure);
         input.turbulenceFrequency =
             (input.turbulenceFrequency + reference * 1600.0) / (input.turbulence + reference);
+        input.gasTemperature = m_engine->getExhaustSystem(i)->getSystem()->temperature();
     }
 
     // Air rushing through the throttle / into the air filter
