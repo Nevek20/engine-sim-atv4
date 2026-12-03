@@ -8,12 +8,12 @@ Os scripts `.mr` existentes continuam funcionando. Os parâmetros novos são opc
 | Problema no original | O que foi feito |
 |---|---|
 | Som abafado: filtro fixo em 1,9 kHz no sinal da física | O corte agora acompanha a frequência da simulação (até 5,5 kHz). Há também um zero exato na metade da frequência da simulação, para não vazar apito numérico. |
-| Sem "rasp" | Ruído de turbulência do gás saindo pelas válvulas de escape. A força dele vem da pressão dinâmica do jato, e o tom vem da velocidade do gás (número de Strouhal). O nível é calculado em relação ao próprio pulso do escape, então fica consistente entre motores pequenos e grandes. Some em marcha lenta e no alívio, e cresce com carga e rotação. |
-| Faltam camadas | **Admissão:** pulsos dos runners mais o chiado do ar passando pela borboleta. **Mecânica:** pressão de combustão transmitida pelo bloco mais o estalo das válvulas assentando (cada estalo é diferente, sem tom metálico fixo). **Estouros (afterfire):** ao aliviar em alta rotação com o escape quente. |
+| Sem "rasp" (a aspereza, o "rouco" do escape) | Ruído de turbulência do gás saindo pelas válvulas de escape, entre 1 e 6 kHz. Ele sai em rajadas presas a cada pulso do escape, então soma aspereza sem cobrir o tom do motor. A força vem da pressão do jato e o tom vem da velocidade do gás. O nível é calculado em relação ao próprio pulso do escape, então fica consistente entre motores pequenos e grandes. Some em marcha lenta e no alívio, e cresce com carga e rotação. |
+| Faltam camadas | **Estouros (afterfire):** ao aliviar em alta rotação com o escape quente. **Admissão e mecânica (opcionais, desligadas por padrão):** pulsos e chiado do ar na admissão; ruído do bloco e estalo das válvulas. Nos testes de audição elas deixaram o som esquisito, por isso vêm em 0. Dá para ligar pelo script ou pelas teclas J e L. |
 | Tudo com o mesmo volume e "bombeando": o AGC original reajustava o ganho a cada 23 ms | Cada camada tem um compressor próprio, mais um compressor mestre suave. A plena carga fica cerca de 14 dB mais alta que a marcha lenta, como num motor de verdade. |
 | Clipping duro: 2 a 3,5% das amostras cortadas | Limitador com look-ahead mais saturação suave: 0% de clipping nos 8 motores testados. |
 | Som "digital" | O `rand()` no thread de áudio foi trocado por um gerador próprio, rápido e sem travas. |
-| Motor parado ou travado gerando chiado | Os compressores só se calibram enquanto o motor gira (acima de ~75 rpm). Motor parado = silêncio. |
+| Motor parado ou travado gerando chiado | Os compressores só se calibram enquanto o motor gira (acima de ~75 rpm). Motor parado = silêncio. A partida (só o motor de arranque) também não entra na calibração, então não sai no volume máximo. |
 
 Bugs corrigidos no caminho:
 - `lastValveLift[8]` estourava em motores com mais de 8 cilindros.
@@ -33,9 +33,9 @@ Os scripts do formato mais novo terminam com `run(engine: ..., transmission: ...
 engine engine(
     name: "Meu V8",
     // ... seus parâmetros de sempre ...
-    exhaust_rasp: 1.0,       // turbulência do escape (0 = desliga, 2 = dobro, até 4)
-    intake_sound: 1.0,       // som da admissão (0 = desliga)
-    mechanical_sound: 1.0,   // bloco + válvulas (0 = desliga)
+    exhaust_rasp: 1.0,       // aspereza do escape (0 = desliga, 2 = dobro, até 4)
+    intake_sound: 0.0,       // som da admissão (padrão: desligado)
+    mechanical_sound: 0.0,   // bloco + válvulas (padrão: desligado)
     afterfire: 0.25          // estouros ao aliviar (0 = nunca, 1 = bastante, até 4)
 )
 ```
@@ -46,13 +46,15 @@ O `hf_gain`, o `noise` e o `jitter` continuam funcionando como antes.
 
 | Tecla | Ajusta |
 |---|---|
-| K | Rasp (turbulência do escape) |
+| K | Rasp (aspereza do escape) |
 | J | Som da admissão |
 | L | Som mecânico |
 | O | Afterfire (estouros) |
 
 ## Dicas para os seus motores
 
+- **Motores muito agudos/chiados** (nos testes: t01, t02, t04, t05, t08, t09, t10 e t12): use `exhaust_rasp: 0.5`. Eles já eram agudos no original, e o rasp soma mais agudo.
+- **`noise: 1.0`** (todos os seus motores usam) multiplica o som do escape por um ruído aleatório. Isso vem do Engine Sim original. Se a marcha lenta soar "suja", teste valores menores, como 0.3 a 0.6.
 - **Tom do rasp:** depende do diâmetro do runner de escape (`exhaust_runner_cross_section_area` no cylinder head) e da velocidade do gás. Runner menor ou rotação maior deixa o rasp mais agudo.
 - **Impulse response = abafador.** `mild_exhaust_0` abafa bastante o rasp. `minimal_muffling_01`, `minimal_muffling_03` e `sharp_0` deixam o som bem mais aberto.
 - **Afterfire:** 0 para carro de rua original, 0,5 a 1 para preparado ou de corrida.
