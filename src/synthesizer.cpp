@@ -29,6 +29,16 @@ namespace {
     constexpr float PipeHeatingTime = 0.8f;    // [s]
     constexpr float PipeCoolingTime = 3.0f;    // [s]
     constexpr float RaspQ = 0.7f;
+
+    // Exhaust jet (tailpipe flow) noise
+    constexpr float JetGain = 0.05f;
+    constexpr float JetStrouhal = 0.2f;
+    constexpr float JetQ = 0.6f;
+    constexpr float JetMinFrequency = 120.0f;   // [Hz]
+    constexpr float JetMaxFrequency = 2500.0f;  // [Hz]
+    constexpr float JetReferenceVelocity = 100.0f;  // [m/s]
+    constexpr float JetExponent = 2.5f;
+    constexpr float JetMaxLevel = 2.0f;
     // The rasp sits in the 1-6 kHz band. Below ~1 kHz, pulse-modulated noise
     // reads as a "raspberry" (fart) instead of an exhaust.
     constexpr float RaspMinFrequency = 1000.0f;
@@ -44,6 +54,12 @@ namespace {
     // Mix of the leveled layers relative to the exhaust (amplitude)
     constexpr float IntakeMix = 0.3f;
     constexpr float MechanicalMix = 0.1f;
+
+    // Starter motor, relative to the leveler target (amplitude)
+    constexpr float StarterMix = 0.5f;
+    constexpr float StarterMeshGain = 0.6f;
+    constexpr float StarterMotorGain = 0.5f;
+    constexpr float StarterClickGain = 0.25f;
 
     // Compression of the final mix (the layers are already compressed)
     constexpr float MasterCompression = 0.3f;
@@ -118,9 +134,11 @@ void Synthesizer::initialize(const Parameters &p) {
         }
 
         if (i < p.inputChannelCount) {
+            m_inputChannels[i].streamCount = ExhaustStreamCount;
             m_inputChannels[i].antialiased[Stream_Pressure] = true;
         }
         else {
+            m_inputChannels[i].streamCount = EngineBayStreamCount;
             m_inputChannels[i].antialiased[Stream_Intake] = true;
             m_inputChannels[i].antialiased[Stream_Combustion] = true;
         }
@@ -152,6 +170,8 @@ void Synthesizer::initialize(const Parameters &p) {
         f.turbulenceFrequency.setCutoff(40.0f, fs);
         f.turbulenceFrequency.reset(1600.0f);
         f.turbulenceFilter.setParameters(1600.0f, RaspQ, fs);
+        f.outletVelocity.setCutoff(15.0f, fs);
+        f.jetFilter.setParameters(300.0f, JetQ, fs);
 
         f.pipe.initialize(fs, 0.12f);
         f.pipe.setGeometry(1.0f, 0.025f);
@@ -182,6 +202,17 @@ void Synthesizer::initialize(const Parameters &p) {
         b.activity.setTimeConstant(0.2f, fs);
         b.valveEnvelope = 0.0f;
         b.valveDecay = std::exp(-1.0f / (0.0007f * fs));
+
+        // Starter motor
+        b.starterEnvelope.setTimeConstant(0.015f, fs);
+        b.gearRattle.setCutoff(180.0f, fs);
+        b.brushNoise.setParameters(3800.0f, 0.9f, fs);
+        b.clickThump.setParameters(140.0f, 5.0f, fs);
+        b.clickMetal[0].setParameters(3100.0f, 18.0f, fs);
+        b.clickMetal[1].setParameters(5700.0f, 22.0f, fs);
+        b.clickBurstDecay = std::exp(-1.0f / (0.0015f * fs));
+        b.starterHighPass.setHighPass(90.0f, 0.707f, fs);
+        b.starterHousing.setPeak(1800.0f, 1.5f, 4.0f, fs);
 
         b.noise.seed(0xBADC0DEu);
     }
@@ -403,6 +434,7 @@ void Synthesizer::writeInput(const ExhaustInput *exhaust, const EngineBayInput &
         writeStream(channel, Stream_TurbulenceFrequency, exhaust[i].turbulenceFrequency);
         writeStream(channel, Stream_PulseMagnitude, exhaust[i].pulseMagnitude);
         writeStream(channel, Stream_GasTemperature, exhaust[i].gasTemperature);
+        writeStream(channel, Stream_OutletVelocity, exhaust[i].outletVelocity);
     }
 
     InputChannel &bay = m_inputChannels[m_inputChannelCount];
@@ -411,6 +443,10 @@ void Synthesizer::writeInput(const ExhaustInput *exhaust, const EngineBayInput &
     writeStream(bay, Stream_Valvetrain, engineBay.valvetrain);
     writeStream(bay, Stream_IntakeTurbulence, engineBay.intakeTurbulence);
     writeStream(bay, Stream_Activity, engineBay.activity);
+    writeStream(bay, Stream_StarterEngaged, engineBay.starterEngaged);
+    writeStream(bay, Stream_StarterLoad, engineBay.starterLoad);
+    writeStream(bay, Stream_StarterMotor, engineBay.starterMotorSpeed);
+    writeStream(bay, Stream_StarterMesh, engineBay.starterMesh);
 
     m_lastInputSampleOffset = m_inputWriteOffset;
 }
@@ -419,7 +455,7 @@ void Synthesizer::endInputBlock() {
     std::unique_lock<std::mutex> lk(m_inputLock);
 
     for (int i = 0; i < m_inputChannelCount + 1; ++i) {
-        for (int s = 0; s < StreamCount; ++s) {
+        for (int s = 0; s < m_inputChannels[i].streamCount; ++s) {
             m_inputChannels[i].data[s].removeBeginning(m_inputSamplesRead);
         }
     }
@@ -457,7 +493,7 @@ void Synthesizer::renderAudio() {
         (int)m_inputChannels[0].data[Stream_Pressure].size());
 
     for (int i = 0; i < m_inputChannelCount + 1; ++i) {
-        for (int s = 0; s < StreamCount; ++s) {
+        for (int s = 0; s < m_inputChannels[i].streamCount; ++s) {
             m_inputChannels[i].data[s].read(n, m_inputChannels[i].transferBuffer[s]);
         }
     }
@@ -502,6 +538,87 @@ void Synthesizer::setInputSampleRate(double sampleRate) {
         std::lock_guard<std::mutex> lock(m_lock0);
         m_inputSampleRate = sampleRate;
     }
+}
+
+float Synthesizer::renderStarter(int inputSample, const AudioParameters &params) {
+    EngineBayFilters &b = *m_engineBayFilters;
+    const InputChannel &bay = m_inputChannels[m_inputChannelCount];
+    const float fs = static_cast<float>(m_audioSampleRate);
+
+    const float engaged = bay.transferBuffer[Stream_StarterEngaged][inputSample];
+    const bool on = engaged > 0.5f;
+    const bool wasOn = b.starterLast > 0.5f;
+    b.starterLast = engaged;
+
+    const float envelope = b.starterEnvelope.process(on ? 1.0f : 0.0f);
+
+    // Solenoid: the plunger slams in when the key is turned (and pushes the
+    // pinion into the ring gear), and springs back, more softly, on release.
+    float thumpExcitation = 0.0f;
+    if (on != wasOn) {
+        const float strength = on ? 1.0f : 0.55f;
+        thumpExcitation = 100.0f * strength;
+        b.clickBurst = strength;
+    }
+
+    if (envelope < 1E-4f && b.clickBurst < 1E-4f && !on) {
+        b.clickThump.process(0.0f);
+        return b.clickThump.band() * StarterClickGain;
+    }
+
+    b.clickThump.process(thumpExcitation);
+    const float burst = b.clickBurst * b.noise.gaussian();
+    b.clickBurst *= b.clickBurstDecay;
+    b.clickMetal[0].process(burst);
+    b.clickMetal[1].process(burst);
+    const float click =
+        b.clickThump.band()
+        + 1.5f * b.clickMetal[0].band()
+        + 1.0f * b.clickMetal[1].band();
+
+    const float load = audio_dsp::clamp01(bay.transferBuffer[Stream_StarterLoad][inputSample]);
+    const float meshHz = std::max(0.0f, bay.transferBuffer[Stream_StarterMesh][inputSample]);
+    const float motorHz = std::max(0.0f, bay.transferBuffer[Stream_StarterMotor][inputSample]);
+    const float nyquist = 0.45f * fs;
+    const float twoPi = 2.0f * static_cast<float>(constants::pi);
+
+    // Gear mesh: pinion teeth against the flywheel's ring gear. The pitch
+    // follows the crankshaft speed, so it dips on every compression stroke
+    // ("rur-rur-rur"); uneven tooth contact makes it rattle. When the engine
+    // fires and outruns the starter, the overrunning clutch lets the pinion
+    // spin free: a lighter, rising whine until the key is released.
+    b.meshPhase += meshHz / fs;
+    b.meshPhase -= std::floor(b.meshPhase);
+    const float pm = twoPi * static_cast<float>(b.meshPhase);
+    float mesh = 0.0f;
+    const float harmonics[] = { 1.0f, 0.45f, 0.25f, 0.12f };
+    for (int k = 0; k < 4; ++k) {
+        if ((k + 1) * meshHz < nyquist) mesh += harmonics[k] * std::sin((k + 1) * pm);
+    }
+    const float rattle = 1.0f + 2.0f * b.gearRattle.process(b.noise.gaussian());
+    const float meshAudible = audio_dsp::clamp01(meshHz / 60.0f);
+    const float meshLevel = meshAudible * (0.35f + 0.65f * load);
+
+    // Electric motor: magnetic hum (4 poles), commutator ripple and brush
+    // noise. Louder when it works hard (current), quieter free running.
+    b.motorPhase += motorHz / fs;
+    b.motorPhase -= std::floor(b.motorPhase);
+    const float pa = twoPi * static_cast<float>(b.motorPhase);
+    const float hum = (4.0f * motorHz < nyquist) ? std::sin(4.0f * pa) : 0.0f;
+    const float ripple = std::sin(24.0f * pa);
+    const float commutator = (24.0f * motorHz < nyquist) ? ripple : 0.0f;
+    b.brushNoise.process(b.noise.gaussian());
+    const float brush = b.brushNoise.band() * (0.6f + 0.4f * ripple);
+    const float motorAudible = audio_dsp::clamp01(motorHz / 5.0f);
+    const float motorLevel = motorAudible * (0.4f + 0.6f * load);
+
+    float y =
+        envelope * (
+            StarterMeshGain * meshLevel * mesh * rattle
+            + StarterMotorGain * motorLevel * (0.5f * hum + 0.2f * commutator + 0.35f * brush));
+    y = b.starterHousing.process(b.starterHighPass.process(y));
+
+    return y + StarterClickGain * click;
 }
 
 void Synthesizer::renderEngineBay(
@@ -583,23 +700,56 @@ int16_t Synthesizer::renderAudio(int inputSample) {
         const float f = f_in - f_dc;
         const float f_p = filters.derivative.f(f_in);
 
-        const float noise = filters.noise.uniform();
-        const float r = filters.airNoiseLowPass.fast_f(noise);
-        const float r_mixed =
-            airNoise * r + (1 - airNoise);
-
+        // Air noise ("noise" in the engine script). The original multiplied
+        // the pressure term by zero-mean noise: at noise 1 that term was
+        // pure hiss, as strong at idle as at full throttle, and it smeared
+        // the tone. Now "noise" fades that term out and drives the flow
+        // noise of the exhaust jet instead (below), which follows the gas
+        // velocity at the tailpipe: clean at idle, rough under load.
+        const float tonal = 1.0f - airNoise;
         float v_in =
             f_p * dF_F_mix
-            + f * r_mixed * (1 - dF_F_mix);
+            + f * tonal * (1 - dF_F_mix);
+
+        // Envelope of the radiated pulse: the flow noises below ride on it,
+        // so they are timed with every exhaust event and sit at the same
+        // relative level for every engine, whatever the pipe sizes,
+        // audio_volume or simulation frequency.
+        const float pulse = std::abs(f_p * dF_F_mix + f * (1 - dF_F_mix));
+        filters.pulsePeak = (pulse > filters.pulsePeak)
+            ? pulse
+            : filters.pulsePeak + (pulse - filters.pulsePeak) * filters.pulsePeakRelease;
+
+        // Exhaust jet noise. The gas leaving the tailpipe mixes turbulently
+        // with the still air: a broadband roar centered on a Strouhal
+        // frequency (f = 0.2 v / D), whose strength rises steeply with the
+        // velocity (~v^2.5 in amplitude): a few m/s at idle, 100+ m/s at
+        // full throttle and high rpm.
+        if (airNoise > 0) {
+            const float velocity = filters.outletVelocity.process(
+                std::max(0.0f, channel.transferBuffer[Stream_OutletVelocity][inputSample]));
+            const float diameter = 2.0f * filters.pipe.getRadius();
+            const float jetFrequency =
+                clamp(JetStrouhal * velocity / diameter, JetMinFrequency, JetMaxFrequency);
+            if (updateFilters) {
+                filters.jetFilter.setParameters(jetFrequency, JetQ, fs);
+            }
+
+            filters.jetFilter.process(filters.noise.gaussian());
+            const float normalization =
+                std::sqrt(fs / (static_cast<float>(constants::pi) * JetQ * jetFrequency));
+            const float level = std::min(
+                JetMaxLevel, std::pow(velocity / JetReferenceVelocity, JetExponent));
+
+            v_in += airNoise * JetGain * level * filters.pulsePeak
+                * filters.airNoiseLowPass.fast_f(normalization * filters.jetFilter.band());
+        }
 
         // Turbulent flow noise ("rasp"). The gas jet through each exhaust
         // valve is noisy; how noisy depends on its dynamic pressure, and its
         // pitch follows the gas velocity (Strouhal scaling). The physics
         // side sends the share of the pulse energy that comes from valves
-        // in blowdown (depth, 0..1). The noise is scaled by the peak of the
-        // radiated pulse itself, so it is timed with every exhaust event
-        // and sits at the same relative level for every engine, whatever
-        // the pipe sizes, audio_volume or simulation frequency.
+        // in blowdown (depth, 0..1). The noise rides on the pulse envelope.
         if (params.exhaustRasp > 0) {
             const float turbulence = filters.turbulenceEnvelope.process(
                 std::max(0.0f, channel.transferBuffer[Stream_Turbulence][inputSample]));
@@ -615,11 +765,6 @@ int16_t Synthesizer::renderAudio(int inputSample) {
             if (updateFilters) {
                 filters.turbulenceFilter.setParameters(frequency, RaspQ, fs);
             }
-
-            const float pulse = std::abs(f_p * dF_F_mix + f * (1 - dF_F_mix));
-            filters.pulsePeak = (pulse > filters.pulsePeak)
-                ? pulse
-                : filters.pulsePeak + (pulse - filters.pulsePeak) * filters.pulsePeakRelease;
 
             // Band limited noise normalized to unit RMS
             filters.turbulenceFilter.process(filters.noise.gaussian());
@@ -719,7 +864,14 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     m_levelingFilter.p_target = params.levelerTarget;
     m_levelingFilter.p_maxLevel = params.levelerMaxGain;
     m_levelingFilter.p_minLevel = params.levelerMinGain;
-    const float v_leveled = m_levelingFilter.process(signal, active) * params.volume;
+    float v_leveled = m_levelingFilter.process(signal, active) * params.volume;
+
+    // The starter has a fixed level: it must be heard (the solenoid click)
+    // before the engine turns and the leveler has learnt anything.
+    if (params.starterVolume > 0) {
+        v_leveled += params.volume * params.starterVolume * StarterMix * params.levelerTarget
+            * renderStarter(inputSample, params);
+    }
 
     // Look-ahead peak limiter followed by a soft clipper instead of the
     // original hard clipping at the int16 limits.

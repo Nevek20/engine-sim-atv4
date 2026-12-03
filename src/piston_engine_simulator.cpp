@@ -43,6 +43,8 @@ PistonEngineSimulator::PistonEngineSimulator() {
     m_lastIntakeValveLift = nullptr;
     m_afterfire = nullptr;
     m_exhaustHeat = 0.0;
+    m_starterArmature = 0.0;
+    m_starterLoad = 0.0;
     m_afterfireNoise.seed(0xA5F1E2Du);
 
     m_derivativeFilter.m_dt = 1.0;
@@ -401,6 +403,9 @@ void PistonEngineSimulator::simulateStep_() {
         if (im->getIgnitionEvent(i)) {
             m_engine->getChamber(i)->ignite();
         }
+        else if (im->getCutEvent(i)) {
+            m_afterfire[i].unburntCharge = true;
+        }
 
         m_engine->getChamber(i)->update(timestep);
     }
@@ -620,6 +625,12 @@ void PistonEngineSimulator::writeToSynthesizer() {
         clamp(m_engine->getAfterfire(), 0.0, 4.0) * 0.15 * overrun * m_exhaustHeat * m_exhaustHeat
         * clamp(8.0 / cylinderCount, 0.5, 4.0);
 
+    // A cylinder whose spark the rev limiter skipped blows its whole charge
+    // into the exhaust when the valve opens; a hot exhaust often lights it.
+    // This is the "pá-pá-pá" crackle against the limiter.
+    const double unburntProbability =
+        clamp(clamp(m_engine->getAfterfire(), 0.0, 4.0) * 0.4 * m_exhaustHeat, 0.0, 0.8);
+
     const double liftThreshold = units::distance(0.001, units::inch);
     const double molarMass = 0.029; // kg/mol
     const double airConcentration = atmosphere / (constants::R * units::celcius(25.0));
@@ -648,7 +659,13 @@ void PistonEngineSimulator::writeToSynthesizer() {
         m_lastExhaustValveLift[i] = exhaustLift;
         m_lastIntakeValveLift[i] = intakeLift;
 
-        const double pop = updateAfterfire(i, exhaustOpened, afterfireProbability);
+        double popProbability = afterfireProbability;
+        if (exhaustOpened && m_afterfire[i].unburntCharge) {
+            popProbability += unburntProbability;
+            m_afterfire[i].unburntCharge = false;
+        }
+
+        const double pop = updateAfterfire(i, exhaustOpened, popProbability);
 
         const double exhaustPressure =
             1.0 * (chamber->m_exhaustRunnerAndPrimary.pressure() - atmosphere)
@@ -789,6 +806,15 @@ void PistonEngineSimulator::writeToSynthesizer() {
         input.turbulenceFrequency =
             (input.turbulenceFrequency + reference * 1600.0) / (input.turbulence + reference);
         input.gasTemperature = m_engine->getExhaustSystem(i)->getSystem()->temperature();
+
+        // Gas velocity at the tailpipe outlet (flow noise of the exhaust jet)
+        ExhaustSystem *exhaust = m_engine->getExhaustSystem(i);
+        GasSystem *gas = exhaust->getSystem();
+        const double concentration = gas->n() / gas->volume();
+        const double area = exhaust->getCollectorCrossSectionArea();
+        input.outletVelocity = (concentration > 0 && area > 0)
+            ? std::abs(exhaust->getFlow()) / (timestep / m_fluidSimulationSteps) / (concentration * area)
+            : 0.0;
     }
 
     // Air rushing through the throttle / into the air filter
@@ -823,6 +849,44 @@ void PistonEngineSimulator::writeToSynthesizer() {
     const bool cranking = m_starterMotor.m_enabled
         && std::abs(rpm) < 1.3 * units::toRpm(std::abs(m_starterMotor.m_rotationSpeed));
     engineBay.activity = cranking ? 0.5 * turning : turning;
+
+    // Starter motor. Its pinion (11 teeth) drives the ring gear on the
+    // flywheel (140 teeth). While it drives, the armature is locked to the
+    // crankshaft through the gears and slows down with it on every
+    // compression stroke, drawing more current. Once the engine outruns it,
+    // the overrunning clutch frees the armature, which runs up to its
+    // no-load speed while the pinion keeps meshing with the ring gear.
+    {
+        constexpr double RingGearTeeth = 140.0;
+        constexpr double PinionTeeth = 11.0;
+        constexpr double GearRatio = RingGearTeeth / PinionTeeth;
+
+        const bool engaged = m_starterMotor.m_enabled;
+        const double crankRps = std::abs(rpm) / 60.0;
+        const double nominalRps = std::abs(m_starterMotor.m_rotationSpeed) / (2.0 * constants::pi);
+        const double freeRps = std::max(1.0, 1.8 * nominalRps * GearRatio);
+        const double driveRps = crankRps * GearRatio;
+
+        const double target = engaged ? freeRps : 0.0;
+        const double tau = engaged ? 0.12 : 0.4;
+        m_starterArmature += (target - m_starterArmature) * std::min(1.0, timestep / tau);
+
+        // Motor current follows the torque it delivers: it peaks on every
+        // compression stroke, which gives cranking its "rur-rur-rur" rhythm.
+        double load = 0.0;
+        if (engaged && driveRps <= m_starterArmature) {
+            m_starterArmature = driveRps;
+            load = (m_starterMotor.m_maxTorque > 0)
+                ? clamp(std::abs(m_starterMotor.F_t[0][0]) / m_starterMotor.m_maxTorque)
+                : 0.0;
+        }
+        m_starterLoad += (load - m_starterLoad) * std::min(1.0, timestep / 0.003);
+
+        engineBay.starterEngaged = engaged ? 1.0 : 0.0;
+        engineBay.starterLoad = m_starterLoad;
+        engineBay.starterMotorSpeed = m_starterArmature;
+        engineBay.starterMesh = engaged ? crankRps * RingGearTeeth : 0.0;
+    }
 
     synthesizer().writeInput(m_exhaustInputStaging, engineBay);
 }

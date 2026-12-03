@@ -87,6 +87,7 @@ class PistonEngineSimulator : public Simulator {
             int lengthSteps = 0;
             double amplitude = 0.0;
             double crackle = 1.0;
+            bool unburntCharge = false;  // spark skipped by the rev limiter
         };
 
     protected:
@@ -101,6 +102,8 @@ class PistonEngineSimulator : public Simulator {
         double *m_lastIntakeValveLift;
         AfterfireState *m_afterfire;
         double m_exhaustHeat;
+        double m_starterArmature;   // starter motor armature speed [rev/s]
+        double m_starterLoad;       // starter motor current, 0..1
         audio_dsp::NoiseGenerator m_afterfireNoise;
 
         atg_scs::FixedPositionConstraint *m_crankConstraints;

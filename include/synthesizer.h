@@ -57,6 +57,10 @@ class Synthesizer {
             // nothing burns (lift-off, rev limiter); the default keeps the
             // engine audible there while full throttle stays louder.
             float levelerCompression = 0.9f;
+
+            // Starter motor: gear whine, electric motor and solenoid click.
+            // 0 disables it.
+            float starterVolume = 1.0f;
         };
 
         struct Parameters {
@@ -75,6 +79,7 @@ class Synthesizer {
             double turbulenceFrequency = 0.0;   // Peak frequency of the turbulent noise [Hz]
             double pulseMagnitude = 0.0;        // Sum of the magnitudes of the cylinder pulses
             double gasTemperature = 300.0;      // Exhaust gas temperature [K]
+            double outletVelocity = 0.0;        // Gas velocity at the tailpipe outlet [m/s]
         };
 
         // Per simulation step data for sources that are not exhaust systems
@@ -84,16 +89,25 @@ class Synthesizer {
             double valvetrain = 0.0;            // Valve seating impulses
             double intakeTurbulence = 0.0;      // Flow noise through the throttle/air inlet
             double activity = 1.0;              // 0 = stopped, 0.5 = starter cranking, 1 = running
+
+            // Starter motor
+            double starterEngaged = 0.0;        // 1 while the solenoid holds the pinion in
+            double starterLoad = 0.0;           // 0 (free running) .. 1 (stalled): motor current
+            double starterMotorSpeed = 0.0;     // armature speed [rev/s]
+            double starterMesh = 0.0;           // gear tooth meshing frequency [Hz]
         };
 
-        static constexpr int StreamCount = 5;
+        static constexpr int ExhaustStreamCount = 6;
+        static constexpr int EngineBayStreamCount = 9;
+        static constexpr int StreamCount = 9;
 
         enum ExhaustStream {
             Stream_Pressure = 0,
             Stream_Turbulence = 1,
             Stream_TurbulenceFrequency = 2,
             Stream_PulseMagnitude = 3,
-            Stream_GasTemperature = 4
+            Stream_GasTemperature = 4,
+            Stream_OutletVelocity = 5
         };
 
         enum EngineBayStream {
@@ -101,10 +115,15 @@ class Synthesizer {
             Stream_Combustion = 1,
             Stream_Valvetrain = 2,
             Stream_IntakeTurbulence = 3,
-            Stream_Activity = 4
+            Stream_Activity = 4,
+            Stream_StarterEngaged = 5,
+            Stream_StarterLoad = 6,
+            Stream_StarterMotor = 7,
+            Stream_StarterMesh = 8
         };
 
         struct InputChannel {
+            int streamCount = StreamCount;
             RingBuffer<float> data[StreamCount];
             float *transferBuffer[StreamCount] = {};
             double lastInputSample[StreamCount] = {};
@@ -126,6 +145,8 @@ class Synthesizer {
             float pulsePeak = 0.0f;
             float pulsePeakRelease = 0.0f;
             audio_dsp::StateVariableFilter turbulenceFilter;
+            audio_dsp::OnePole outletVelocity;
+            audio_dsp::StateVariableFilter jetFilter;
             audio_dsp::NoiseGenerator noise;
 
             audio_dsp::ExhaustPipe pipe;
@@ -147,6 +168,20 @@ class Synthesizer {
             audio_dsp::OnePole activity;
             float valveEnvelope = 0.0f;
             float valveDecay = 0.0f;
+
+            // Starter motor
+            float starterLast = 0.0f;
+            audio_dsp::OnePole starterEnvelope;
+            double meshPhase = 0.0;
+            double motorPhase = 0.0;
+            audio_dsp::OnePole gearRattle;
+            audio_dsp::StateVariableFilter brushNoise;
+            audio_dsp::StateVariableFilter clickThump;
+            audio_dsp::StateVariableFilter clickMetal[2];
+            float clickBurst = 0.0f;
+            float clickBurstDecay = 0.0f;
+            audio_dsp::Biquad starterHighPass;
+            audio_dsp::Biquad starterHousing;
 
             audio_dsp::NoiseGenerator noise;
         };
@@ -201,6 +236,7 @@ class Synthesizer {
         void writeStream(InputChannel &channel, int stream, double value);
         void updateInputAntialiasing();
         void renderEngineBay(int inputSample, const AudioParameters &params, float *intake, float *mechanical);
+        float renderStarter(int inputSample, const AudioParameters &params);
 
         ButterworthLowPassFilter<float> m_antialiasing;
         LevelingFilter m_levelingFilter;

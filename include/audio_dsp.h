@@ -252,6 +252,7 @@ namespace audio_dsp {
             m_lowPass = 0.0f;
         }
 
+        float getRadius() const { return m_radius; }
         float getDelaySeconds() const { return (m_delay > 0) ? m_delay / m_sampleRate : 0.0f; }
 
     private:

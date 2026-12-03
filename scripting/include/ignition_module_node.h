@@ -31,6 +31,7 @@ namespace es_script {
             params.timingCurve = m_timingCurve->generate(context);
             params.cylinderCount = engine->getCylinderCount();
             params.limiterDuration = m_limiterDuration;
+            params.softCutRange = m_softCut;
             engine->getIgnitionModule()->initialize(params);
 
             for (const Post &post : m_posts) {
@@ -56,6 +57,7 @@ namespace es_script {
             addInput("timing_curve", &m_timingCurve);
             addInput("rev_limit", &m_revLimit);
             addInput("limiter_duration", &m_limiterDuration);
+            addInput("soft_cut", &m_softCut);
 
             ObjectReferenceNode<IgnitionModuleNode>::registerInputs();
         }
@@ -70,6 +72,7 @@ namespace es_script {
         double m_revLimit = 0.0;
         FunctionNode *m_timingCurve = nullptr;
         double m_limiterDuration = 0.0;
+        double m_softCut = 0.04;
         std::vector<Post> m_posts;
     };
 

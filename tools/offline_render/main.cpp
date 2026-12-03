@@ -12,6 +12,7 @@
 //   full  (default) start -> idle -> blips -> free rev -> dyno pull -> lift off
 //   idle  start and idle
 //   pull  start, then dyno pull to redline and lift off
+//   limiter  start, then hold full throttle against the rev limiter and lift off
 //
 // The engine script must define `public node main` (all bundled engines do).
 
@@ -20,6 +21,7 @@
 #include "../../include/cylinder_head.h"
 #include "../../include/intake.h"
 #include "../../include/simulator.h"
+#include "../../include/piston_engine_simulator.h"
 #include "../../include/units.h"
 #include "../../include/vehicle.h"
 #include "../../include/transmission.h"
@@ -110,7 +112,9 @@ struct Controls {
 
 Controls scenario(const std::string &name, double t, double redline, bool running) {
     Controls c;
-    c.starter = (t < 0.8) || (t < 2.5 && !running);
+    // The key is turned a moment after the start, so the solenoid click is
+    // not lost while the output leveler wakes up.
+    c.starter = (t >= 0.3) && ((t < 1.1) || (t < 2.8 && !running));
 
     const double pullStart = (name == "pull") ? 2.5 : 10.0;
     const double pullLength = 6.0;
@@ -118,6 +122,12 @@ Controls scenario(const std::string &name, double t, double redline, bool runnin
     const double pullTo = 0.92 * redline;
 
     if (name == "idle") return c;
+
+    if (name == "limiter") {
+        // Free rev up to the rev limiter, hold it there, then lift off
+        if (t >= 3.0 && t < 7.0) c.throttle = 1.0;
+        return c;
+    }
 
     if (name == "full") {
         if (t >= 3.0 && t < 3.25) c.throttle = 1.0;           // blip
@@ -148,7 +158,7 @@ Controls scenario(const std::string &name, double t, double redline, bool runnin
 int main(int argc, char **argv) {
     if (argc < 3) {
         std::fprintf(stderr,
-            "usage: %s <engine.mr> <out.wav> [full|idle|pull] [seconds]\n", argv[0]);
+            "usage: %s <engine.mr> <out.wav> [full|idle|pull|limiter] [seconds]\n", argv[0]);
         return 1;
     }
 
@@ -157,7 +167,10 @@ int main(int argc, char **argv) {
     const std::string scenarioName = (argc > 3) ? argv[3] : "full";
     double duration = (argc > 4) ? std::atof(argv[4]) : 0.0;
     if (duration <= 0) {
-        duration = (scenarioName == "idle") ? 4.0 : (scenarioName == "pull") ? 12.0 : 20.0;
+        duration = (scenarioName == "idle") ? 4.0
+            : (scenarioName == "pull") ? 12.0
+            : (scenarioName == "limiter") ? 10.0
+            : 20.0;
     }
 
     std::srand(1);
@@ -258,6 +271,7 @@ int main(int argc, char **argv) {
     envOverride("ES_MECH", &audioParams.mechanicalVolume);
     envOverride("ES_COMPRESSION", &audioParams.levelerCompression);
     envOverride("ES_EXHAUST", &audioParams.exhaustVolume);
+    envOverride("ES_STARTER", &audioParams.starterVolume);
 #endif
     envOverride("ES_CONVOLUTION", &audioParams.convolution);
 #ifndef ES_ORIGINAL_SYNTH
@@ -294,6 +308,7 @@ int main(int argc, char **argv) {
     const bool probe = std::getenv("ENGINE_SIM_PROBE") != nullptr;
     double pr_q = 0, pr_dp = 0, pr_qin = 0, pr_qin_sum = 0; int pr_qin_n = 0;
     double pr_vmax = 0, pr_pcyl = 0, pr_fuel = 0, pr_exP = -1e9, pr_plmin = 1e12, pr_plmax = 0;
+    double pr_vout = 0, pr_vout_sum = 0; int pr_vout_n = 0;
 
     std::printf("engine: %s  cylinders: %d  exhaust systems: %d  sim freq: %d Hz  redline: %.0f rpm\n",
         engine->getName().c_str(), engine->getCylinderCount(), engine->getExhaustSystemCount(),
@@ -332,6 +347,16 @@ int main(int argc, char **argv) {
                     const GasSystem::Mix mx = ch->m_exhaustRunnerAndPrimary.mix();
                     pr_fuel = std::max(pr_fuel, mx.p_fuel);
                     pr_exP = std::max(pr_exP, ch->m_exhaustRunnerAndPrimary.pressure() - units::pressure(1.0, units::atm));
+                }
+                {
+                    // Tailpipe outlet velocity of the first exhaust system
+                    ExhaustSystem *ex = engine->getExhaustSystem(0);
+                    GasSystem *gs = ex->getSystem();
+                    const double fdt = dt / static_cast<PistonEngineSimulator *>(simulator)->getFluidSimulationSteps();
+                    const double conc = gs->n() / gs->volume();
+                    const double v = std::abs(ex->getFlow()) / fdt / (conc * ex->getCollectorCrossSectionArea());
+                    pr_vout = std::max(pr_vout, v);
+                    pr_vout_sum += v; ++pr_vout_n;
                 }
                 for (int i = 0; i < engine->getIntakeCount(); ++i) {
                     Intake *in = engine->getIntake(i);
@@ -383,6 +408,8 @@ int main(int argc, char **argv) {
                 std::printf("   vmax=%.0f m/s  q=%.1f kPa  dP=%.1f kPa  pcyl=%.2f MPa  exP=%.1f kPa  plenum=[%.1f..%.1f] kPa\n",
                     pr_vmax, pr_q / 1e3, pr_dp / 1e3, pr_pcyl / 1e6, pr_exP / 1e3, pr_plmin / 1e3, pr_plmax / 1e3);
                 std::printf("   intake q: max=%.3f kPa mean=%.3f kPa\n", pr_qin / 1e3, pr_qin_sum / std::max(1, pr_qin_n) / 1e3);
+                std::printf("   tailpipe v: max=%.1f m/s mean=%.1f m/s\n", pr_vout, pr_vout_sum / std::max(1, pr_vout_n));
+                pr_vout = pr_vout_sum = 0; pr_vout_n = 0;
                 pr_q = pr_dp = 0; pr_qin = 0; pr_qin_sum = 0; pr_qin_n = 0;
                 pr_vmax = pr_pcyl = pr_fuel = pr_plmax = 0; pr_exP = -1e9; pr_plmin = 1e12;
             }

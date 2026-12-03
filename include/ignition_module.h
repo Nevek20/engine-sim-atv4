@@ -7,6 +7,8 @@
 #include "function.h"
 #include "units.h"
 
+#include <cstdint>
+
 class IgnitionModule : public Part {
     public:
         struct Parameters {
@@ -15,11 +17,16 @@ class IgnitionModule : public Part {
             Function *timingCurve;
             double revLimit = units::rpm(6000.0);
             double limiterDuration = 0.5 * units::sec;
+
+            // Soft cut: within this fraction below the rev limit, a growing
+            // share of the sparks is skipped at random (0 = hard cut only).
+            double softCutRange = 0.04;
         };
 
         struct SparkPlug {
             double angle = 0;
             bool ignitionEvent = false;
+            bool cutEvent = false;
             bool enabled = false;
         };
 
@@ -35,6 +42,10 @@ class IgnitionModule : public Part {
         void update(double dt);
 
         bool getIgnitionEvent(int index) const;
+
+        // True when this plug's spark was due but the rev limiter skipped it:
+        // the cylinder pushes its unburnt charge into the exhaust.
+        bool getCutEvent(int index) const;
         void resetIgnitionEvents();
 
         double getTimingAdvance();
@@ -53,6 +64,8 @@ class IgnitionModule : public Part {
         double m_revLimit;
         double m_revLimitTimer;
         double m_limiterDuration;
+        double m_softCutRange;
+        uint32_t m_randomState;
 };
 
 #endif /* ATG_ENGINE_SIM_IGNITION_MODULE_H */

@@ -18,6 +18,9 @@ Os scripts `.mr` existentes continuam funcionando. Os parâmetros novos são opc
 | Toda explosão era igual à anterior (só a força variava, e só em baixa) | **Variação de combustão:** a chama de cada ciclo nasce um pouco mais rápida ou mais lenta, o que muda o momento e a força da explosão. É forte em marcha lenta e pequena em alta, e explosões lentas tendem a ser mais fracas. Cada cilindro também tem uma pequena diferença própria de mistura, como num motor de verdade. |
 | Estouros com som de "estalo" e mais frequentes em motores com muitos cilindros | Estouros mais encorpados (6 a 20 ms), com a mesma frequência por segundo em qualquer número de cilindros. |
 | Convolução (o "abafador", `impulse_response`) pesada: ~10 mil multiplicações por amostra | Convolução por FFT, sem atraso e com o mesmo resultado: 32× mais rápida. |
+| Corte de giro "seco": a ignição apagava toda de uma vez e o giro despencava | **Corte de giro realista:** um pouco antes do limite, o módulo pula faíscas aleatórias, cada vez mais perto do limite (até 90%). O motor "gagueja" no limite ("brap-brap") em vez de ligar e desligar. A mistura que não queimou vai para o escape quente e às vezes explode: o "pá-pá-pá" do limitador. Acima do limite continua o corte total (`limiter_duration`). |
+| Partida muda: só se ouvia o escape | **Som do motor de arranque:** clique do solenoide ao virar a chave e ao soltar, zumbido da engrenagem (o tom acompanha o giro do virabrequim e cai a cada compressão: o "rur-rur-rur"), zumbido e escovas do motor elétrico, que trabalha mais forte nas compressões. Se a chave ficar segurada depois que o motor pega, ouve-se o assobio da roda livre. |
+| `noise: 1.0` multiplicava o som do escape por um ruído aleatório (chiado sem relação com a física) | **Ruído do jato de escape:** o `noise` agora controla o ronco do gás saindo pela ponteira. Ele acompanha a velocidade do gás medida na simulação: praticamente zero em marcha lenta (~3 m/s) e forte em carga alta e giro alto (100+ m/s). O tom depende da velocidade e do diâmetro do tubo. |
 | Motor parado ou travado gerando chiado | Os compressores só se calibram enquanto o motor gira (acima de ~75 rpm). Motor parado = silêncio. A partida (só o motor de arranque) também não entra na calibração, então não sai no volume máximo. |
 
 Bugs corrigidos no caminho:
@@ -44,9 +47,14 @@ engine engine(
     afterfire: 0.25,         // estouros ao aliviar (0 = nunca, 1 = bastante, até 4)
     exhaust_resonance: 1.0   // eco do tubo de escape e do coletor (0 = desliga, até 2)
 )
+
+ignition_module ignition_module(
+    // ... timing_curve, rev_limit, limiter_duration de sempre ...
+    soft_cut: 0.04           // zona de corte alternado abaixo do rev_limit (fração; 0 = só corte seco)
+)
 ```
 
-O `hf_gain`, o `noise` e o `jitter` continuam funcionando como antes.
+O `hf_gain` e o `jitter` continuam funcionando como antes. O `noise` mudou de função: agora é a força do ronco do jato de escape (0 = desliga, 1 = padrão).
 
 ## Teclas novas no jogo (segure e gire o scroll; Espaço = ajuste fino)
 
@@ -61,7 +69,8 @@ O `hf_gain`, o `noise` e o `jitter` continuam funcionando como antes.
 ## Dicas para os seus motores
 
 - **Motores muito agudos/chiados** (nos testes: t01, t02, t04, t05, t08, t09, t10 e t12): use `exhaust_rasp: 0.5`. Eles já eram agudos no original, e o rasp soma mais agudo.
-- **`noise: 1.0`** (todos os seus motores usam) multiplica o som do escape por um ruído aleatório. Isso vem do Engine Sim original. Se a marcha lenta soar "suja", teste valores menores, como 0.3 a 0.6.
+- **`noise`** (todos os seus motores usam 1.0): agora é o ronco do jato de escape em carga alta. Na marcha lenta ele não faz quase nada. Valores menores que 1 também trazem de volta parte do som "cru" da pressão (mais grave), como no original.
+- **Corte de giro:** `soft_cut` controla a largura da zona de corte alternado (0.04 = os últimos 4% antes do `rev_limit`). Com `limiter_duration` grande (0.2 s ou mais) o giro despenca mais quando passa do limite. Os estouros no limitador seguem o `afterfire`.
 - **Tom do rasp:** depende do diâmetro do runner de escape (`exhaust_runner_cross_section_area` no cylinder head) e da velocidade do gás. Runner menor ou rotação maior deixa o rasp mais agudo.
 - **Impulse response = abafador.** `mild_exhaust_0` abafa bastante o rasp. `minimal_muffling_01`, `minimal_muffling_03` e `sharp_0` deixam o som bem mais aberto.
 - **Afterfire:** 0 para carro de rua original, 0,5 a 1 para preparado ou de corrida.
@@ -107,13 +116,13 @@ cd assets
 ../build-offline/engine-sim-render engines/atg-video-2/07_gm_ls.mr v8.wav full
 ```
 
-Cenários disponíveis: `full`, `idle`, `pull`. Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`. Por exemplo, `ES_RASP=0` desliga o rasp.
+Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto morto até o limitador, segura 4 s e alivia). Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`, `ES_STARTER`. Por exemplo, `ES_RASP=0` desliga o rasp e `ES_STARTER=0` desliga o som do motor de arranque.
 
 ## Arquivos alterados
 
 - **Novos:** `include/audio_dsp.h`, `tools/offline_render/*`, `LEIA-ME.md`
 - **Áudio:** `include/synthesizer.h`, `src/synthesizer.cpp`, `include/leveling_filter.h`, `src/leveling_filter.cpp`, `src/piston_engine_simulator.cpp`, `include/piston_engine_simulator.h`, `include/delay_filter.h`, `include/convolution_filter.h`, `src/convolution_filter.cpp`, `src/jitter_filter.cpp`, `include/ring_buffer.h`
-- **Combustão:** `include/combustion_chamber.h`, `src/combustion_chamber.cpp`
+- **Combustão e ignição:** `include/combustion_chamber.h`, `src/combustion_chamber.cpp`, `include/ignition_module.h`, `src/ignition_module.cpp`, `scripting/include/ignition_module_node.h`
 - **Parâmetros:** `include/engine.h`, `src/engine.cpp`, `scripting/include/engine_node.h`, `es/objects/objects.mr`, `es/actions/actions.mr` (nó `run`)
 - **Interface:** `src/engine_sim_application.cpp` (teclas K/J/L/O/P e parâmetros do script), `README.md` (tabela de teclas), `CMakeLists.txt`
 - **Portabilidade** (sem efeito no Windows): `include/gas_system.h`, `src/connecting_rod.cpp`, `scripting/include/object_reference_node.h`
