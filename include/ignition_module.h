@@ -8,6 +8,7 @@
 #include "units.h"
 
 #include <cstdint>
+#include <vector>
 
 class IgnitionModule : public Part {
     public:
@@ -66,6 +67,17 @@ class IgnitionModule : public Part {
         double m_limiterDuration;
         double m_softCutRange;
         uint32_t m_randomState;
+
+        // Average crankshaft speed over the last revolution
+        static constexpr int SpeedHistorySize = 8192;
+        double updateAverageSpeed(double instantSpeed, double dt);
+        std::vector<double> m_historyAngle;
+        std::vector<double> m_historyTime;
+        int m_historyHead;
+        int m_historyTail;
+        int m_historyCount;
+        double m_angleTravelled;
+        double m_time;
 };
 
 #endif /* ATG_ENGINE_SIM_IGNITION_MODULE_H */

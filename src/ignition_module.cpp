@@ -18,6 +18,11 @@ IgnitionModule::IgnitionModule() {
     m_limiterDuration = 0;
     m_softCutRange = 0;
     m_randomState = 0x9E3779B9u;
+    m_historyHead = 0;
+    m_historyTail = 0;
+    m_historyCount = 0;
+    m_angleTravelled = 0;
+    m_time = 0;
 }
 
 IgnitionModule::~IgnitionModule() {
@@ -39,6 +44,39 @@ void IgnitionModule::initialize(const Parameters &params) {
     m_revLimit = params.revLimit;
     m_limiterDuration = params.limiterDuration;
     m_softCutRange = clamp(params.softCutRange, 0.0, 0.5);
+
+    m_historyAngle.assign(SpeedHistorySize, 0.0);
+    m_historyTime.assign(SpeedHistorySize, 0.0);
+    m_historyHead = m_historyTail = m_historyCount = 0;
+}
+
+double IgnitionModule::updateAverageSpeed(double instantSpeed, double dt) {
+    m_time += dt;
+    m_angleTravelled += instantSpeed * dt;
+
+    if (m_historyAngle.empty()) return instantSpeed;
+
+    // Ring buffer of (angle travelled, time); the tail is kept one
+    // revolution behind the head (or as far as the buffer reaches).
+    m_historyHead = (m_historyHead + 1) % SpeedHistorySize;
+    m_historyAngle[m_historyHead] = m_angleTravelled;
+    m_historyTime[m_historyHead] = m_time;
+    if (m_historyCount < SpeedHistorySize) ++m_historyCount;
+    else m_historyTail = (m_historyTail + 1) % SpeedHistorySize;
+    if (m_historyCount == 1) m_historyTail = m_historyHead;
+
+    constexpr double Revolution = 2 * constants::pi;
+    while (m_historyTail != m_historyHead) {
+        const int next = (m_historyTail + 1) % SpeedHistorySize;
+        if (m_angleTravelled - m_historyAngle[next] < Revolution) break;
+        m_historyTail = next;
+        --m_historyCount;
+    }
+
+    const double span = m_time - m_historyTime[m_historyTail];
+    return (span > 0)
+        ? (m_angleTravelled - m_historyAngle[m_historyTail]) / span
+        : instantSpeed;
 }
 
 void IgnitionModule::setFiringOrder(int cylinderIndex, double angle) {
@@ -55,13 +93,20 @@ void IgnitionModule::reset() {
 
 void IgnitionModule::update(double dt) {
     const double cycleAngle = m_crankshaft->getCycleAngle();
-    const double speed = std::fabs(m_crankshaft->m_body.v_theta);
+
+    // The crankshaft speeds up and slows down within every revolution (the
+    // firing pulses), by up to ~10% on engines with few cylinders. Like an
+    // ECU, the limiter looks at the average speed over the last revolution,
+    // so these ripples do not trip the hard cut before the soft cut has
+    // done its job.
+    const double instantSpeed = std::fabs(m_crankshaft->m_body.v_theta);
+    const double speed = updateAverageSpeed(instantSpeed, dt);
 
     // Share of the sparks the limiter skips. Above the limit the hard cut
     // timer drops every spark. Just below it, a soft cut skips some of them
-    // at random, up to 90% at the limit: the engine stutters against
-    // the limiter ("brap-brap") instead of the ignition simply going dead.
-    constexpr double SoftCutMax = 0.9;
+    // at random, more and more of them up to all of them at the limit: the
+    // engine hovers there, stuttering ("brap-brap"), instead of the
+    // ignition switching off and on.
     double cutShare = 0.0;
     if (m_revLimitTimer > 0) {
         cutShare = 1.0;
@@ -69,7 +114,7 @@ void IgnitionModule::update(double dt) {
     else if (m_softCutRange > 0) {
         const double softStart = m_revLimit * (1.0 - m_softCutRange);
         if (speed > softStart) {
-            cutShare = SoftCutMax * clamp((speed - softStart) / (m_revLimit - softStart));
+            cutShare = clamp((speed - softStart) / (m_revLimit - softStart));
         }
     }
 
@@ -116,8 +161,12 @@ void IgnitionModule::update(double dt) {
         }
     }
 
+    // The hard cut is the backup for an overshoot: with a soft cut it trips
+    // a little above the limit, where the soft cut is already dropping
+    // every spark.
+    const double hardLimit = m_revLimit * (1.0 + 0.4 * m_softCutRange);
     m_revLimitTimer -= dt;
-    if (speed > m_revLimit) {
+    if (speed > hardLimit) {
         m_revLimitTimer = m_limiterDuration;
     }
 
