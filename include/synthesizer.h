@@ -48,9 +48,10 @@ class Synthesizer {
 
             // Automatic gain compression. 1 = every situation equally loud
             // (old behavior), 0 = raw simulation dynamics. The raw physics
-            // has ~50 dB between idle and full load; the default keeps full
-            // throttle clearly louder than idle without making idle inaudible.
-            float levelerCompression = 0.75f;
+            // has ~50 dB between idle and full load and drops ~20 dB whenever
+            // nothing burns (lift-off, rev limiter); the default keeps the
+            // engine audible there while full throttle stays louder.
+            float levelerCompression = 0.9f;
         };
 
         struct Parameters {

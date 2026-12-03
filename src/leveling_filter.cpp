@@ -15,6 +15,10 @@ LevelingFilter::LevelingFilter() {
     m_maxRatio = 0.0f;
     m_floorRatio = 0.0f;
     m_maxLongTermPeak = 0.0f;
+    m_holdSeconds = 0.0f;
+    m_releaseSeconds = 0.35f;
+    m_holdSamples = 0;
+    m_holdCounter = 0;
     setSampleRate(44100.0f);
 }
 
@@ -33,6 +37,12 @@ void LevelingFilter::setLimits(float maxLiftRange, float floorRange) {
     m_floorRatio = (floorRange > 0) ? std::pow(10.0f, -floorRange / 20.0f) : 0.0f;
 }
 
+void LevelingFilter::setPeakTiming(float holdSeconds, float releaseSeconds) {
+    m_holdSeconds = holdSeconds;
+    m_releaseSeconds = releaseSeconds;
+    setSampleRate(m_sampleRate);
+}
+
 void LevelingFilter::setSampleRate(float sampleRate) {
     m_sampleRate = sampleRate;
 
@@ -41,7 +51,8 @@ void LevelingFilter::setSampleRate(float sampleRate) {
     };
 
     m_attack = coefficient(0.005f);
-    m_release = coefficient(0.35f);
+    m_release = coefficient(m_releaseSeconds);
+    m_holdSamples = static_cast<int>(m_holdSeconds * sampleRate);
     m_longTermRelease = coefficient(20.0f);
     m_gainSmoothing = coefficient(0.03f);
     m_gainAttack = coefficient(0.001f);
@@ -51,7 +62,16 @@ void LevelingFilter::setSampleRate(float sampleRate) {
 float LevelingFilter::process(float sample, Learning learning) {
     const float a = std::abs(sample);
 
-    m_peak += ((a > m_peak) ? m_attack : m_release) * (a - m_peak);
+    if (a > m_peak) {
+        m_peak += m_attack * (a - m_peak);
+        m_holdCounter = m_holdSamples;
+    }
+    else if (m_holdCounter > 0) {
+        --m_holdCounter;
+    }
+    else {
+        m_peak += m_release * (a - m_peak);
+    }
     if (learning == Learning::Provisional && m_maxLongTermPeak <= 0.0f) {
         // Never calibrated on a running engine: rough estimate only. It does
         // not touch m_maxLongTermPeak, so it is replaced as soon as the

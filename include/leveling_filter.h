@@ -54,6 +54,12 @@ class LevelingFilter : public Filter {
         //   slowly become as loud as full throttle. 0 disables either limit.
         void setLimits(float maxLiftRange, float floorRange);
 
+        // Peak detector timing. After a peak, the level is held for
+        // holdSeconds (longer than one firing interval, so the gain does
+        // not ripple inside an engine cycle) and then released with the
+        // given time constant.
+        void setPeakTiming(float holdSeconds, float releaseSeconds);
+
     protected:
         float m_peak;
         float m_longTermPeak;
@@ -70,6 +76,10 @@ class LevelingFilter : public Filter {
         float m_floorRatio;
         float m_maxLongTermPeak;
         float m_maxLongTermRelease;
+        float m_holdSeconds;
+        float m_releaseSeconds;
+        int m_holdSamples;
+        int m_holdCounter;
 
     public:
         float p_maxLevel;

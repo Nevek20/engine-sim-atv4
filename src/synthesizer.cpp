@@ -190,6 +190,13 @@ void Synthesizer::initialize(const Parameters &p) {
         bus->setMaxGainRise(30.0f);
         bus->setLimits(60.0f, 10.0f);
     }
+    // The exhaust drops by ~20 dB whenever nothing burns: lifting off at
+    // high rpm, or the rev limiter cutting the ignition. A fast detector
+    // (held for longer than one firing interval, so it does not ripple
+    // inside an engine cycle) lets the compressor fill those gaps instead
+    // of the sound fading out at high rpm.
+    m_exhaustBus.setPeakTiming(0.06f, 0.02f);
+    m_exhaustBus.setMaxGainRise(200.0f);
     m_antialiasing.setCutoffFrequency(m_audioSampleRate * 0.45f, m_audioSampleRate);
 
     std::memset(m_limiterDelay, 0, sizeof(m_limiterDelay));
