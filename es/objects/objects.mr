@@ -119,10 +119,10 @@ public node engine {
     input jitter: 0.5;
     input noise: 1.0;
 
-    // Sound layers (1.0 = default, 0.0 = off)
+    // Sound layers (0.0 = off). Intake and mechanical are off by default.
     input exhaust_rasp: 1.0;      // turbulent exhaust flow noise (rasp/crackle under load)
-    input intake_sound: 1.0;      // induction pulses + throttle air noise
-    input mechanical_sound: 1.0;  // combustion knock through the block + valve ticks
+    input intake_sound: 0.0;      // induction pulses + throttle air noise
+    input mechanical_sound: 0.0;  // combustion knock through the block + valve ticks
     input afterfire: 0.25;        // chance of pops/burbles when lifting off at high rpm
 
     alias output __out [_engine]:

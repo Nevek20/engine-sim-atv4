@@ -47,8 +47,8 @@ class Engine : public Part {
 
             // Sound layers (see Synthesizer::AudioParameters)
             double initialExhaustRasp = 1.0;
-            double initialIntakeVolume = 1.0;
-            double initialMechanicalVolume = 1.0;
+            double initialIntakeVolume = 0.0;
+            double initialMechanicalVolume = 0.0;
             double afterfire = 0.25;
         };
 

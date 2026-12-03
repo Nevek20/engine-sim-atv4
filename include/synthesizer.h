@@ -36,12 +36,12 @@ class Synthesizer {
             float exhaustRasp = 1.0f;
 
             // Induction sound (intake pulses + air rushing through the
-            // throttle). 0 disables it.
-            float intakeVolume = 1.0f;
+            // throttle). 0 (default) disables it.
+            float intakeVolume = 0.0f;
 
             // Engine block sound: combustion knock radiated through the
-            // block plus valve train ticking. 0 disables it.
-            float mechanicalVolume = 1.0f;
+            // block plus valve train ticking. 0 (default) disables it.
+            float mechanicalVolume = 0.0f;
 
             // Level of the exhaust pressure signal (the original sound)
             float exhaustVolume = 1.0f;

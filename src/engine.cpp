@@ -41,8 +41,8 @@ Engine::Engine() {
     m_initialJitter = 0.5;
     m_initialNoise = 1.0;
     m_initialExhaustRasp = 1.0;
-    m_initialIntakeVolume = 1.0;
-    m_initialMechanicalVolume = 1.0;
+    m_initialIntakeVolume = 0.0;
+    m_initialMechanicalVolume = 0.0;
     m_afterfire = 0.25;
 }
 
