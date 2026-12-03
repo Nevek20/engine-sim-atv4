@@ -42,7 +42,7 @@ engine engine(
     intake_sound: 0.0,       // som da admissão (padrão: desligado)
     mechanical_sound: 0.0,   // bloco + válvulas (padrão: desligado)
     afterfire: 0.25,         // estouros ao aliviar (0 = nunca, 1 = bastante, até 4)
-    exhaust_resonance: 1.0   // eco do tubo de escape e do coletor (0 = desliga, até 1.5)
+    exhaust_resonance: 1.0   // eco do tubo de escape e do coletor (0 = desliga, até 2)
 )
 ```
 
@@ -65,7 +65,7 @@ O `hf_gain`, o `noise` e o `jitter` continuam funcionando como antes.
 - **Tom do rasp:** depende do diâmetro do runner de escape (`exhaust_runner_cross_section_area` no cylinder head) e da velocidade do gás. Runner menor ou rotação maior deixa o rasp mais agudo.
 - **Impulse response = abafador.** `mild_exhaust_0` abafa bastante o rasp. `minimal_muffling_01`, `minimal_muffling_03` e `sharp_0` deixam o som bem mais aberto.
 - **Afterfire:** 0 para carro de rua original, 0,5 a 1 para preparado ou de corrida.
-- **Tubo de escape e coletor:** `exhaust_resonance` 0 desliga os ecos (som mais "seco", como antes), 1 é o padrão e 1,5 deixa o tubo do escape bem marcado. O eco dos canos do coletor fica no máximo em 1, para não virar apito. O comprimento vem de `primary_tube_length`, do `primary_length` de cada cilindro e do `length` do `exhaust_system`. Canos de comprimentos diferentes deixam o som mais irregular.
+- **Tubo de escape e coletor:** `exhaust_resonance` 0 desliga os ecos (som mais "seco", como antes), 1 é o padrão e 2 deixa o tubo do escape bem marcado. Acima de 1, os harmônicos do motor começam a "acender e apagar" ao passar pelas ressonâncias do tubo quando o giro sobe ou desce. O eco dos canos do coletor fica no máximo em 1, para não virar apito. O comprimento vem de `primary_tube_length`, do `primary_length` de cada cilindro e do `length` do `exhaust_system`. Canos de comprimentos diferentes deixam o som mais irregular.
 - **Marcha lenta mais baixa que a plena carga** é intencional. Para subir o volume geral, use Z + scroll.
 - A calibração do volume se ajusta sozinha na primeira acelerada. Por isso, a marcha lenta logo após a partida pode soar mais alta por alguns segundos.
 

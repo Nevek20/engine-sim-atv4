@@ -768,7 +768,7 @@ void EngineSimApplication::processEngineInput() {
             : 0.1;
 
         Synthesizer::AudioParameters audioParams = m_simulator->synthesizer().getAudioParameters();
-        audioParams.exhaustResonance = clamp(audioParams.exhaustResonance + mouseWheelDelta * rate * dt, 0.0, 1.5);
+        audioParams.exhaustResonance = clamp(audioParams.exhaustResonance + mouseWheelDelta * rate * dt, 0.0, 2.0);
 
         m_simulator->synthesizer().setAudioParameters(audioParams);
         fineControlInUse = true;

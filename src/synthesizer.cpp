@@ -19,8 +19,12 @@ namespace {
     constexpr float RaspGain = 0.75f;
 
     // Exhaust pipe resonance: share of the wave that comes back from each
-    // round trip at low frequencies (open end x engine end x losses).
-    constexpr float PipeFeedback = 0.6f;
+    // round trip at low frequencies (open end x engine end x losses). The
+    // muffler (impulse response) already has resonances of its own; at 0.6
+    // the peaks were +8 dB and the engine harmonics flared up one by one
+    // while sweeping through them as the revs dropped (a "wah-wah" warble).
+    // 0.3 gives +3 / -2 dB.
+    constexpr float PipeFeedback = 0.3f;
     // Gas in the pipe heats up quickly under load and cools down slowly
     constexpr float PipeHeatingTime = 0.8f;    // [s]
     constexpr float PipeCoolingTime = 3.0f;    // [s]
