@@ -39,6 +39,11 @@ namespace {
     constexpr float JetReferenceVelocity = 100.0f;  // [m/s]
     constexpr float JetExponent = 2.5f;
     constexpr float JetMaxLevel = 2.0f;
+
+    // Share of the engine's "jitter" left at idle, and the tailpipe gas
+    // speed at which it reaches full strength
+    constexpr float JitterFloor = 0.2f;
+    constexpr float JitterFullVelocity = 60.0f;  // [m/s]
     // The rasp sits in the 1-6 kHz band. Below ~1 kHz, pulse-modulated noise
     // reads as a "raspberry" (fart) instead of an exhaust.
     constexpr float RaspMinFrequency = 1000.0f;
@@ -693,7 +698,17 @@ int16_t Synthesizer::renderAudio(int inputSample) {
         const InputChannel &channel = m_inputChannels[i];
 
         const float pressure = channel.transferBuffer[Stream_Pressure][inputSample];
-        const float jitteredSample = filters.jitterFilter.fast_f(pressure);
+        const float velocity = filters.outletVelocity.process(
+            std::max(0.0f, channel.transferBuffer[Stream_OutletVelocity][inputSample]));
+
+        // Sample jitter ("jitter" in the engine script) roughens the pulses
+        // like turbulence would. The original applied it at full strength
+        // all the time, which put a constant hiss over a quiet idle. Now it
+        // follows the gas speed at the tailpipe: light at idle, full under
+        // load.
+        const float jitterAmount =
+            JitterFloor + (1 - JitterFloor) * std::min(1.0f, velocity / JitterFullVelocity);
+        const float jitteredSample = filters.jitterFilter.fast_f(pressure, jitterAmount);
 
         const float f_in = jitteredSample;
         const float f_dc = filters.inputDcFilter.fast_f(f_in);
@@ -726,8 +741,6 @@ int16_t Synthesizer::renderAudio(int inputSample) {
         // velocity (~v^2.5 in amplitude): a few m/s at idle, 100+ m/s at
         // full throttle and high rpm.
         if (airNoise > 0) {
-            const float velocity = filters.outletVelocity.process(
-                std::max(0.0f, channel.transferBuffer[Stream_OutletVelocity][inputSample]));
             const float diameter = 2.0f * filters.pipe.getRadius();
             const float jetFrequency =
                 clamp(JetStrouhal * velocity / diameter, JetMinFrequency, JetMaxFrequency);

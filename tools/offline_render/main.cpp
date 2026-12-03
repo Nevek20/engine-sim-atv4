@@ -274,6 +274,9 @@ int main(int argc, char **argv) {
     envOverride("ES_STARTER", &audioParams.starterVolume);
 #endif
     envOverride("ES_CONVOLUTION", &audioParams.convolution);
+    envOverride("ES_JITTER", &audioParams.inputSampleNoise);
+    envOverride("ES_HFGAIN", &audioParams.dF_F_mix);
+    envOverride("ES_NOISE", &audioParams.airNoise);
 #ifndef ES_ORIGINAL_SYNTH
     if (const char *v = std::getenv("ES_AFTERFIRE")) engine->setAfterfire(std::atof(v));
 #endif
