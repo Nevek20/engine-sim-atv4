@@ -56,6 +56,7 @@ class PistonEngineSimulator : public Simulator {
             int remainingSteps = 0;
             int lengthSteps = 0;
             double amplitude = 0.0;
+            double crackle = 1.0;
         };
 
     protected:

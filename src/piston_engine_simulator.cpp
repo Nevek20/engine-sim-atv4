@@ -447,10 +447,12 @@ double PistonEngineSimulator::updateAfterfire(int cylinder, bool exhaustValveOpe
             const double r0 = 0.5 * (m_afterfireNoise.uniform() + 1.0);
             const double r1 = 0.5 * (m_afterfireNoise.uniform() + 1.0);
             const int onset = static_cast<int>((0.002 + 0.010 * r0) / timestep);
-            state.lengthSteps = std::max(4, static_cast<int>((0.004 + 0.008 * r1) / timestep));
+            // 6-20 ms: a "bang" with body, not a click
+            state.lengthSteps = std::max(4, static_cast<int>((0.006 + 0.014 * r1) / timestep));
             state.remainingSteps = state.lengthSteps + onset;
             state.amplitude =
                 units::pressure(25.0 + 50.0 * r1, units::kPa) * (0.4 + 0.6 * m_exhaustHeat);
+            state.crackle = 1.0;
         }
     }
 
@@ -461,10 +463,17 @@ double PistonEngineSimulator::updateAfterfire(int cylinder, bool exhaustValveOpe
     if (step < 0) return 0.0;
 
     const double t = static_cast<double>(step) / state.lengthSteps;
-    const double envelope = std::min(1.0, 12.0 * t) * std::exp(-4.0 * t);
-    const double crackle = 0.4 + 1.2 * 0.5 * (m_afterfireNoise.uniform() + 1.0);
+    const double envelope = std::min(1.0, 6.0 * t) * std::exp(-4.0 * t);
 
-    return state.amplitude * envelope * crackle;
+    // Irregular burning, band limited to ~700 Hz. A new random value on
+    // every simulation step was white noise up to the simulation's Nyquist
+    // frequency: each pop became a sharp click that made the impulse
+    // responses ring (e.g. the 2.5 kHz peak of real_engine_2).
+    const double target = 0.4 + 1.2 * 0.5 * (m_afterfireNoise.uniform() + 1.0);
+    const double smoothing = 1.0 - std::exp(-2.0 * constants::pi * 700.0 * timestep);
+    state.crackle += smoothing * (target - state.crackle);
+
+    return state.amplitude * envelope * state.crackle;
 }
 
 void PistonEngineSimulator::writeToSynthesizer() {
@@ -505,8 +514,12 @@ void PistonEngineSimulator::writeToSynthesizer() {
     const double overrun =
         clamp((0.45 - map) / 0.3, 0.0, 1.0)
         * clamp((rpm - 1500.0) / 2000.0, 0.0, 1.0);
+    // Per exhaust event, normalized to a V8: the same setting gives about the
+    // same number of pops per second whatever the cylinder count (a V10
+    // used to pop 25% more than a V8, a V12 50% more).
     const double afterfireProbability =
-        clamp(m_engine->getAfterfire(), 0.0, 4.0) * 0.15 * overrun * m_exhaustHeat * m_exhaustHeat;
+        clamp(m_engine->getAfterfire(), 0.0, 4.0) * 0.15 * overrun * m_exhaustHeat * m_exhaustHeat
+        * clamp(8.0 / cylinderCount, 0.5, 4.0);
 
     const double liftThreshold = units::distance(0.001, units::inch);
     const double molarMass = 0.029; // kg/mol
@@ -582,7 +595,7 @@ void PistonEngineSimulator::writeToSynthesizer() {
                 turbulenceFrequency = 0.15 * velocity / (0.25 * diameter);
             }
 
-            turbulence += 0.5 * std::abs(pop);
+            turbulence += 0.2 * std::abs(pop);
         }
 
         const double scale =
