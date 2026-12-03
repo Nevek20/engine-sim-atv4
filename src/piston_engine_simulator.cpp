@@ -626,10 +626,14 @@ void PistonEngineSimulator::writeToSynthesizer() {
         * clamp(8.0 / cylinderCount, 0.5, 4.0);
 
     // A cylinder whose spark the rev limiter skipped blows its whole charge
-    // into the exhaust when the valve opens; a hot exhaust often lights it.
-    // This is the "pá-pá-pá" crackle against the limiter.
+    // into the exhaust when the valve opens; a hot exhaust may light it:
+    // the "pá-pá-pá" crackle against the limiter. Street cars mostly cut the
+    // fuel instead (no pops), tuned ones cut the spark (lots of pops), so
+    // this rises steeply with the afterfire setting: 0 never, 0.25 (default)
+    // now and then, 0.6 tuned, 1 and up anti-lag style.
+    const double afterfire = clamp(m_engine->getAfterfire(), 0.0, 4.0);
     const double unburntProbability =
-        clamp(clamp(m_engine->getAfterfire(), 0.0, 4.0) * 0.4 * m_exhaustHeat, 0.0, 0.8);
+        clamp(0.4 * afterfire * afterfire * afterfire * m_exhaustHeat, 0.0, 0.8);
 
     const double liftThreshold = units::distance(0.001, units::inch);
     const double molarMass = 0.029; // kg/mol
