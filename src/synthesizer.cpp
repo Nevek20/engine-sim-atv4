@@ -1,6 +1,7 @@
 #include "../include/synthesizer.h"
 
 #include "../include/utilities.h"
+#include "../include/impulse_response_tone.h"
 
 #include <algorithm>
 #include <cassert>
@@ -282,10 +283,19 @@ void Synthesizer::initializeImpulseResponse(
     }
 
     const unsigned int sampleCount = std::min(10000U, clippedLength);
-    m_filters[index].convolution.initialize(sampleCount);
+    std::vector<float> response(sampleCount);
     for (unsigned int i = 0; i < sampleCount; ++i) {
-        m_filters[index].convolution.getImpulseResponse()[i] =
-            volume * impulseResponse[i] / INT16_MAX;
+        response[i] = static_cast<float>(impulseResponse[i]) / INT16_MAX;
+    }
+
+    // Even out the broad tone of the recording: the pipes are simulated now
+    response = impulse_response_tone::flatten(
+        response,
+        (m_audioSampleRate > 0) ? m_audioSampleRate : 44100.0);
+
+    m_filters[index].convolution.initialize(static_cast<int>(response.size()));
+    for (size_t i = 0; i < response.size(); ++i) {
+        m_filters[index].convolution.getImpulseResponse()[i] = volume * response[i];
     }
 }
 
