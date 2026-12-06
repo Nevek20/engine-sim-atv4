@@ -13,6 +13,7 @@
 //   idle  start and idle
 //   pull  start, then dyno pull to redline and lift off
 //   limiter  start, then hold full throttle against the rev limiter and lift off
+//   on:RPM / off:RPM  dyno holds RPM, throttle open / closed (like the game loops)
 //
 // The engine script must define `public node main` (all bundled engines do).
 
@@ -123,6 +124,20 @@ Controls scenario(const std::string &name, double t, double redline, bool runnin
 
     if (name == "idle") return c;
 
+    // on:RPM / off:RPM: like the game's loops, the dyno holds a fixed rpm with
+    // the throttle wide open (on) or closed (off). Ramps there from idle.
+    if (name.rfind("on:", 0) == 0 || name.rfind("off:", 0) == 0) {
+        const bool on = (name[1] == 'n');
+        const double target = std::atof(name.c_str() + name.find(':') + 1);
+        if (t >= 2.5) {
+            const double s = std::min(1.0, (t - 2.5) / 1.5);
+            c.dyno = true;
+            c.dynoRpm = 1000.0 + (target - 1000.0) * s;
+            c.throttle = on ? 1.0 : 0.0;
+        }
+        return c;
+    }
+
     if (name == "limiter") {
         // Free rev up to the rev limiter, hold it there, then lift off
         if (t >= 3.0 && t < 7.0) c.throttle = 1.0;
@@ -170,6 +185,7 @@ int main(int argc, char **argv) {
         duration = (scenarioName == "idle") ? 4.0
             : (scenarioName == "pull") ? 12.0
             : (scenarioName == "limiter") ? 10.0
+            : (scenarioName.find(':') != std::string::npos) ? 7.0
             : 20.0;
     }
 
