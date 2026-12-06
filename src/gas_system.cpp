@@ -258,6 +258,31 @@ double GasSystem::gainN(double dn, double E_k_per_mol, const Mix &mix) {
     return -dn;
 }
 
+void GasSystem::exchange(double dn, double dE, const Mix &mix) {
+    const double n0 = m_state.n_mol;
+
+    if (dn < 0) {
+        const double n1 = std::fmax(0.0, n0 + dn);
+        const double s = (n0 > 0) ? n1 / n0 : 0.0;
+        m_state.momentum[0] *= s;
+        m_state.momentum[1] *= s;
+        m_state.n_mol = n1;
+        m_state.E_k += dE;
+    }
+    else if (dn > 0) {
+        const double bulk0 = bulkKineticEnergy();
+        gainN(dn, dE / dn, mix);
+        m_state.E_k += bulk0 - bulkKineticEnergy();
+    }
+    else {
+        m_state.E_k += dE;
+    }
+
+    if (m_state.E_k < 0) {
+        m_state.E_k = 0;
+    }
+}
+
 void GasSystem::dissipateExcessVelocity() {
     const double v_x = velocity_x();
     const double v_y = velocity_y();

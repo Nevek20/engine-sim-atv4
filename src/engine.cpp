@@ -81,6 +81,7 @@ void Engine::initialize(const Parameters &params) {
     m_initialIntakeVolume = params.initialIntakeVolume;
     m_initialMechanicalVolume = params.initialMechanicalVolume;
     m_afterfire = params.afterfire;
+    m_exhaustPipeModel = params.exhaustPipes > 0.5;
 
     m_crankshafts = new Crankshaft[m_crankshaftCount];
     m_cylinderBanks = new CylinderBank[m_cylinderBankCount];
@@ -398,6 +399,7 @@ Simulator *Engine::createSimulator(Vehicle *vehicle, Transmission *transmission)
     Simulator::Parameters simulatorParams;
     simulatorParams.systemType = Simulator::SystemType::NsvOptimized;
     simulator->initialize(simulatorParams);
+    simulator->setExhaustPipeModel(m_exhaustPipeModel);
 
     simulator->loadSimulation(this, vehicle, transmission);
     simulator->setFluidSimulationSteps(8);

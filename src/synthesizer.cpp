@@ -269,6 +269,11 @@ void Synthesizer::setExhaustPipe(int index, float length, float radius) {
     m_filters[index].pipe.reset();
 }
 
+void Synthesizer::setExhaustPipeSimulated(int index, bool simulated) {
+    if (index < 0 || index >= m_inputChannelCount) return;
+    m_filters[index].simulatedPipe = simulated;
+}
+
 void Synthesizer::initializeImpulseResponse(
     const int16_t *impulseResponse,
     unsigned int samples,
@@ -803,7 +808,8 @@ int16_t Synthesizer::renderAudio(int inputSample) {
         // rings at its own resonances. Their pitch follows the speed of
         // sound, i.e. the gas temperature: the note shifts up as the pipe
         // heats under load and slowly settles back when cruising/idling.
-        if (params.exhaustResonance > 0) {
+        // (Skipped when the physics simulates the pipe itself.)
+        if (params.exhaustResonance > 0 && !filters.simulatedPipe) {
             if (updateFilters) {
                 const float gasTemperature =
                     channel.transferBuffer[Stream_GasTemperature][inputSample];

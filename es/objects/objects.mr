@@ -95,6 +95,7 @@ private node _engine => __engine_sim__engine {
     input intake_sound [float];
     input mechanical_sound [float];
     input afterfire [float];
+    input exhaust_pipes [float];
 
     alias output __out [engine_channel];
 }
@@ -127,6 +128,12 @@ public node engine {
     input mechanical_sound: 0.0;  // combustion knock through the block + valve ticks
     input afterfire: 0.25;        // chance of pops/burbles when lifting off at high rpm
 
+    // 1.0: real exhaust pipes (pressure waves travel along the header
+    // primaries and the tailpipe and act on the engine). 0.0: the original
+    // boxes. Pipe sizes: exhaust_runner_cross_section_area (primaries),
+    // collector_cross_section_area and length (tailpipe).
+    input exhaust_pipes: 0.0;
+
     alias output __out [_engine]:
         _engine(
             name: name,
@@ -149,7 +156,8 @@ public node engine {
             exhaust_resonance: exhaust_resonance,
             intake_sound: intake_sound,
             mechanical_sound: mechanical_sound,
-            afterfire: afterfire
+            afterfire: afterfire,
+            exhaust_pipes: exhaust_pipes
         );
 }
 

@@ -169,6 +169,7 @@ namespace es_script {
             addInput("intake_sound", &m_parameters.initialIntakeVolume);
             addInput("mechanical_sound", &m_parameters.initialMechanicalVolume);
             addInput("afterfire", &m_parameters.afterfire);
+            addInput("exhaust_pipes", &m_parameters.exhaustPipes);
 
             ObjectReferenceNode<EngineNode>::registerInputs();
         }

@@ -34,6 +34,11 @@ class PistonEngineSimulator : public Simulator {
         int getFluidSimulationSteps() const { return m_fluidSimulationSteps; }
         int getFluidSimulationFrequency() const { return m_fluidSimulationSteps * getSimulationFrequency(); }
 
+        // Real exhaust pipes (1D, travelling waves) instead of boxes. Set it
+        // before loading the engine.
+        void setExhaustPipeModel(bool enabled) { m_exhaustPipeModel = enabled; }
+        bool getExhaustPipeModel() const { return m_exhaustPipeModel; }
+
         virtual double getAverageOutputSignal() const override;
 
         DerivativeFilter m_derivativeFilter;
@@ -50,6 +55,7 @@ class PistonEngineSimulator : public Simulator {
 
     protected:
         void initializeAcoustics(double simulationFrequency);
+        void enableExhaustPipeModel();
         double updateAfterfire(int cylinder, bool exhaustValveOpened, double popScale);
 
         // Header primary of one cylinder: pressure waves travel from the
@@ -80,6 +86,8 @@ class PistonEngineSimulator : public Simulator {
             float headerDelayPerMeter = 0.0f;          // [samples / m]
             float pipeDelayPerMeter = 0.0f;
             float junctionPressure = 0.0f;
+            double pipeScale = 0.0;                    // pipe model: sound level of the tailpipe
+            int pipeCylinders = 0;
         };
 
         struct AfterfireState {
@@ -123,6 +131,7 @@ class PistonEngineSimulator : public Simulator {
 
 
         int m_fluidSimulationSteps;
+        bool m_exhaustPipeModel = false;
 };
 
 #endif /* ATG_ENGINE_SIM_PISTON_ENGINE_SIMULATOR_H */

@@ -151,6 +151,7 @@ class Synthesizer {
 
             audio_dsp::ExhaustPipe pipe;
             float pipeTemperature = 300.0f;
+            bool simulatedPipe = false;     // the physics already has the pipe's waves
         };
 
         struct EngineBayFilters {
@@ -198,6 +199,7 @@ class Synthesizer {
             int index);
         // Geometry of the exhaust pipe of one exhaust system [m]
         void setExhaustPipe(int index, float length, float radius);
+        void setExhaustPipeSimulated(int index, bool simulated);
 
         void startAudioRenderingThread();
         void endAudioRenderingThread();

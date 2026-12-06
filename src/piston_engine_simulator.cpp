@@ -4,6 +4,7 @@
 #include "../include/units.h"
 #include "../include/utilities.h"
 #include "../include/intake.h"
+#include "../include/pipe_network.h"
 
 #include <cmath>
 #include <assert.h>
@@ -238,6 +239,36 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
             exhaust->getIndex(),
             static_cast<float>(units::convert(length, units::m)),
             static_cast<float>(units::convert(radius, units::m)));
+    }
+
+    if (m_exhaustPipeModel) {
+        enableExhaustPipeModel();
+    }
+}
+
+void PistonEngineSimulator::enableExhaustPipeModel() {
+    const int cylinderCount = m_engine->getCylinderCount();
+    for (int i = 0; i < m_engine->getExhaustSystemCount(); ++i) {
+        ExhaustSystem *exhaust = m_engine->getExhaustSystem(i);
+
+        // Where the primaries merge: about one diameter of the wider of the
+        // collector and the primaries together
+        double primaryArea = 0.0;
+        for (int j = 0; j < cylinderCount; ++j) {
+            Piston *piston = m_engine->getChamber(j)->getPiston();
+            CylinderHead *head = m_engine->getChamber(j)->getCylinderHead();
+            if (head->getExhaustSystem(piston->getCylinderIndex()) != exhaust) continue;
+            primaryArea += head->getExhaustRunnerCrossSectionArea();
+        }
+
+        const double area = std::max(primaryArea, exhaust->getCollectorCrossSectionArea());
+        const double diameter = std::sqrt(4 * area / constants::pi);
+        exhaust->enablePipeModel(area * diameter);
+        synthesizer().setExhaustPipeSimulated(exhaust->getIndex(), true);
+    }
+
+    for (int i = 0; i < cylinderCount; ++i) {
+        m_engine->getChamber(i)->enablePipeModel();
     }
 }
 
@@ -504,10 +535,19 @@ double PistonEngineSimulator::updateAfterfire(int cylinder, bool exhaustValveOpe
             const double r1 = 0.5 * (m_afterfireNoise.uniform() + 1.0);
             const int onset = static_cast<int>((0.002 + 0.010 * r0) / timestep);
             // 6-20 ms: a "bang" with body, not a click
-            state.lengthSteps = std::max(4, static_cast<int>((0.006 + 0.014 * r1) / timestep));
-            state.remainingSteps = state.lengthSteps + onset;
+            double length = 0.006 + 0.014 * r1;
             state.amplitude =
                 units::pressure(25.0 + 50.0 * r1, units::kPa) * (0.4 + 0.6 * m_exhaustHeat);
+            if (m_exhaustPipeModel) {
+                // The mixture burns in the header (energy released into the
+                // gas there): an explosive burn of a few milliseconds, same
+                // energy. The pipe gives it its body.
+                const double shorter = 4.0;
+                length /= shorter;
+                state.amplitude *= shorter;
+            }
+            state.lengthSteps = std::max(4, static_cast<int>(length / timestep));
+            state.remainingSteps = state.lengthSteps + onset;
             state.crackle = 1.0;
         }
     }
@@ -576,6 +616,8 @@ void PistonEngineSimulator::writeToSynthesizer() {
         acoustics.headerDelayPerMeter = static_cast<float>(sampleRate / (19.6 * std::sqrt(headerGas)));
         acoustics.pipeDelayPerMeter = static_cast<float>(sampleRate / (19.6 * std::sqrt(pipeGas)));
         acoustics.junctionPressure = 0.0f;
+        acoustics.pipeScale = 0.0;
+        acoustics.pipeCylinders = 0;
     }
 
     // Waves reaching the collectors
@@ -671,6 +713,21 @@ void PistonEngineSimulator::writeToSynthesizer() {
 
         const double pop = updateAfterfire(i, exhaustOpened, popProbability);
 
+        if (m_exhaustPipeModel && pop > 0) {
+            // The unburnt mixture burns in the first centimetres of the
+            // header: heat released at a rate that sends out pressure waves
+            // of about "pop" both ways (p = (gamma - 1) Q / (2 c A)).
+            GasPipe &pipe = chamber->m_primaryPipe;
+            const GasPipe::Primitive cell = pipe.getCell(0);
+            const double c = std::sqrt(1.4 * cell.p / cell.rho);
+            const double heat = 2 * c * pipe.getArea() * pop / (1.4 - 1) * timestep;
+            const int cells = std::max(1, std::min(pipe.getCellCount(),
+                static_cast<int>(units::distance(12.0, units::cm) / pipe.getCellLength())));
+            for (int k = 0; k < cells; ++k) {
+                pipe.addEnergy(k, heat / cells);
+            }
+        }
+
         const double exhaustPressure =
             1.0 * (chamber->m_exhaustRunnerAndPrimary.pressure() - atmosphere)
             + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(1.0, 0.0)
@@ -722,6 +779,12 @@ void PistonEngineSimulator::writeToSynthesizer() {
             head->getSoundAttenuation(cylinderIndex)
             * exhaust->getAudioVolume() / cylinderCount
             * (1 / (exhaustLength * exhaustLength));
+
+        {
+            ExhaustAcoustics &acoustics = m_exhaustAcoustics[exhaust->getIndex()];
+            acoustics.pipeScale += scale;
+            ++acoustics.pipeCylinders;
+        }
 
         // Header primary: the pulse runs down to the collector, where part
         // of it carries on, part spills into the other primaries and part
@@ -799,6 +862,23 @@ void PistonEngineSimulator::writeToSynthesizer() {
         acoustics.turbulenceFrequency.push(static_cast<float>(input.turbulenceFrequency));
 
         input.pressure = pressure;
+
+        ExhaustSystem *exhaust = m_engine->getExhaustSystem(i);
+        if (exhaust->isPipeModel()) {
+            // Sound radiated by the tailpipe: the volume of gas it pushes
+            // out into the air (the synthesizer mixes in its derivative,
+            // hf_gain), as
+            // the pressure of a plane wave in air carrying that flow
+            // (rho c u, 412 Pa per m/s), at the level of one cylinder's
+            // pulse in the box model.
+            const double velocity =
+                exhaust->takeOutletVolume() / timestep / exhaust->getTailpipe().getArea();
+            const double level = (acoustics.pipeCylinders > 0)
+                ? acoustics.pipeScale / acoustics.pipeCylinders
+                : 0.0;
+            input.pressure = static_cast<float>(gain * level * 412.0 * velocity);
+        }
+
         input.pulseMagnitude = pulse;
         input.turbulence = turbulence;
         input.turbulenceFrequency = turbulenceFrequency;
@@ -813,6 +893,12 @@ void PistonEngineSimulator::writeToSynthesizer() {
 
         // Gas velocity at the tailpipe outlet (flow noise of the exhaust jet)
         ExhaustSystem *exhaust = m_engine->getExhaustSystem(i);
+        if (exhaust->isPipeModel()) {
+            GasPipe &tailpipe = exhaust->getTailpipe();
+            input.outletVelocity = std::max(0.0, tailpipe.getCell(tailpipe.getCellCount() - 1).u);
+            continue;
+        }
+
         GasSystem *gas = exhaust->getSystem();
         const double concentration = gas->n() / gas->volume();
         const double area = exhaust->getCollectorCrossSectionArea();

@@ -8,7 +8,9 @@
 #include "../include/exhaust_system.h"
 #include "../include/cylinder_bank.h"
 #include "../include/engine.h"
+#include "../include/pipe_network.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -148,6 +150,37 @@ void CombustionChamber::initialize(const Parameters &params) {
         exhaustRunnerWidth,
         1.0,
         0.0);
+}
+
+void CombustionChamber::enablePipeModel() {
+    ExhaustSystem *exhaust = m_head->getExhaustSystem(m_piston->getCylinderIndex());
+    const double area = m_head->getExhaustRunnerCrossSectionArea();
+
+    // The port box keeps only the port's own volume (at least 5 cm of
+    // runner, so the box stays stable against the pipe)
+    const double portVolume = std::max(
+        m_head->getExhaustRunnerVolume(),
+        area * units::distance(5.0, units::cm));
+    m_exhaustRunnerAndPrimary.initialize(
+        units::pressure(1.0, units::atm),
+        portVolume,
+        units::celcius(25.0));
+    m_exhaustRunnerAndPrimary.setGeometry(
+        portVolume / area,
+        std::sqrt(area),
+        1.0,
+        0.0);
+
+    GasPipe::Parameters params = pipe_network::defaultParameters();
+    params.length = std::max(
+        exhaust->getPrimaryTubeLength() + m_head->getHeaderPrimaryLength(m_piston->getCylinderIndex()),
+        units::distance(5.0, units::cm));
+    params.area = area;
+    params.minCells = 3;
+    params.wallTemperature = units::celcius(250.0);
+    m_primaryPipe.initialize(params, units::pressure(1.0, units::atm), units::celcius(25.0));
+
+    m_pipeModel = true;
 }
 
 void CombustionChamber::destroy() {
@@ -352,17 +385,36 @@ void CombustionChamber::flow(double dt) {
     flowParams.system_1 = &m_exhaustRunnerAndPrimary;
     const double exhaustFlow = GasSystem::flow(flowParams);
 
+    if (m_pipeModel && exhaustFlow != 0) {
+        // The flow through the valve moves the gas's internal energy only.
+        // The pipes move its enthalpy (internal energy + the work done to
+        // push it along): the gas that stays behind expands and cools. Same
+        // here, so the energy budget adds up from cylinder to tailpipe.
+        GasSystem *source = (exhaustFlow > 0) ? &m_system : &m_exhaustRunnerAndPrimary;
+        GasSystem *sink = (exhaustFlow > 0) ? &m_exhaustRunnerAndPrimary : &m_system;
+        const double work = std::min(
+            constants::R * source->temperature() * std::abs(exhaustFlow),
+            0.5 * source->kineticEnergy());
+        source->changeEnergy(-work);
+        sink->changeEnergy(work);
+    }
+
     m_system.dissipateExcessVelocity();
     m_exhaustRunnerAndPrimary.dissipateExcessVelocity();
 
-    flowParams.k_flow = m_primaryToCollectorFlowRate;
-    flowParams.crossSectionArea_0 = m_head->getExhaustRunnerCrossSectionArea();
-    flowParams.crossSectionArea_1 = exhaust->getCollectorCrossSectionArea();
-    flowParams.direction_x = 1.0;
-    flowParams.direction_y = 0.0;
-    flowParams.system_0 = &m_exhaustRunnerAndPrimary;
-    flowParams.system_1 = exhaust->getSystem();
-    GasSystem::flow(flowParams);
+    if (m_pipeModel) {
+        pipe_network::advance(&m_primaryPipe, &m_exhaustRunnerAndPrimary, exhaust->getSystem(), dt);
+    }
+    else {
+        flowParams.k_flow = m_primaryToCollectorFlowRate;
+        flowParams.crossSectionArea_0 = m_head->getExhaustRunnerCrossSectionArea();
+        flowParams.crossSectionArea_1 = exhaust->getCollectorCrossSectionArea();
+        flowParams.direction_x = 1.0;
+        flowParams.direction_y = 0.0;
+        flowParams.system_0 = &m_exhaustRunnerAndPrimary;
+        flowParams.system_1 = exhaust->getSystem();
+        GasSystem::flow(flowParams);
+    }
 
     m_intakeRunnerAndManifold.updateVelocity(dt, intake->getVelocityDecay());
     m_system.updateVelocity(dt, 0.5);

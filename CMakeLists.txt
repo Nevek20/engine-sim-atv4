@@ -64,6 +64,7 @@ add_library(engine-sim STATIC
     src/filter.cpp
     src/fuel.cpp
     src/function.cpp
+    src/gas_pipe.cpp
     src/gas_system.cpp
     src/gaussian_filter.cpp
     src/governor.cpp
@@ -75,6 +76,7 @@ add_library(engine-sim STATIC
     src/low_pass_filter.cpp
     src/part.cpp
     src/piston.cpp
+    src/pipe_network.cpp
     src/piston_engine_simulator.cpp
     src/simulator.cpp
     src/standard_valvetrain.cpp
@@ -108,6 +110,7 @@ add_library(engine-sim STATIC
     include/filter.h
     include/fuel.h
     include/function.h
+    include/gas_pipe.h
     include/gas_system.h
     include/gaussian_filter.h
     include/governor.h
@@ -119,6 +122,7 @@ add_library(engine-sim STATIC
     include/low_pass_filter.h
     include/part.h
     include/piston.h
+    include/pipe_network.h
     include/piston_engine_simulator.h
     include/simulator.h
     include/standard_valvetrain.h

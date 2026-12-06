@@ -23,6 +23,7 @@ Os scripts `.mr` existentes continuam funcionando. Os parâmetros novos são opc
 | `noise: 1.0` multiplicava o som do escape por um ruído aleatório (chiado sem relação com a física) | **Ruído do jato de escape:** o `noise` agora controla o ronco do gás saindo pela ponteira. Ele acompanha a velocidade do gás medida na simulação: praticamente zero em marcha lenta (~3 m/s) e forte em carga alta e giro alto (100+ m/s). O tom depende da velocidade e do diâmetro do tubo. |
 | `jitter` embaralhava o sinal o tempo todo: um chiado constante por cima da marcha lenta | O `jitter` agora acompanha a velocidade do gás na ponteira: 20% do valor do script na marcha lenta e 100% a partir de 60 m/s. Marcha lenta limpa, aspereza completa em carga. Na Harley, o chiado agudo da marcha lenta caiu ~10 dB e ficou no nível do simulador novo do Ange. |
 | Marcha lenta "oca", cheia de médios: as impulse responses são gravações de escapes reais, com os graves cortados e um "calombo" entre 150 e 400 Hz, que somava com as ressonâncias do tubo (agora simuladas) | Ao carregar o motor, o tom geral da impulse response é aplainado entre 40 Hz e 1,5 kHz: corta os calombos (até 12 dB) e devolve os graves (até 15 dB). Acima de 200 Hz quase não levanta vales (no máximo 3 dB), para um escape abafado continuar abafado. Os ecos, a textura e o decaimento continuam os mesmos. Na Harley comparada com o simulador novo do Ange, a diferença nos médios caiu de 7,5 para 4,9 dB na marcha lenta e de 3,7 para 3,0 dB acelerando. |
+| Na física, os canos do escape eram "caixas": o gás entrava e saía, mas a onda de pressão não corria por eles. O som do cano era imitado depois, só no áudio | **Canos de escape de verdade (opcional, `exhaust_pipes: 1.0`):** cada cano do coletor e o tubo do escape são simulados em 1D, em pedaços de ~3 cm. O pulso de cada explosão corre pelo cano, bate no coletor e na ponteira, volta como onda de sucção e age no motor: puxa o gás queimado em algumas rotações e empurra de volta em outras (a "sintonia" do escape, que dá picos e vales na curva de força). O som é o gás saindo pela ponteira. Veja a seção abaixo. |
 | Motor parado ou travado gerando chiado | Os compressores só se calibram enquanto o motor gira (acima de ~75 rpm). Motor parado = silêncio. A partida (só o motor de arranque) também não entra na calibração, então não sai no volume máximo. |
 
 Bugs corrigidos no caminho:
@@ -32,6 +33,33 @@ Bugs corrigidos no caminho:
 - Vazamento de memória no `JitterFilter`.
 - Crash no `ConvolutionFilter` sem impulse response.
 - Erro de digitação em `ring_buffer.h`.
+
+## Canos de escape de verdade (`exhaust_pipes`)
+
+Liga no nó `engine` com `exhaust_pipes: 1.0` (padrão 0: as caixas do original). No renderizador offline, `ES_PIPES=1` liga e `ES_PIPES=0` desliga, passando por cima do script.
+
+O que acontece com ele ligado:
+
+- **Caminho do gás:** cilindro → válvula → porta do escape (o `exhaust_runner_volume`, no mínimo 5 cm de duto) → cano do coletor → junção → tubo do escape → ar. A onda corre nos canos; a porta e a junção continuam pequenas caixas.
+- **Medidas usadas:** cano do coletor = `primary_tube_length` + `primary_length` do cilindro, com a área do `exhaust_runner_cross_section_area`. Tubo do escape = `length` do `exhaust_system`, com a área do `collector_cross_section_area`. O `primary_flow_rate` e o `outlet_flow_rate` não são usados (quem restringe agora é o próprio cano).
+- **Perdas de verdade:** atrito na parede, calor perdido para a parede (a parede tem temperatura própria, que esquenta e esfria devagar), perdas da onda na camada de gás junto da parede, e a ponteira irradia som: notas graves voltam quase inteiras para dentro do cano, agudas saem mais. Testado contra as contas de livro: tubo de choque, frequência de ressonância do tubo (exata, com a correção de ponta de 0,6 raio), vazão de bocal e conservação de massa e energia.
+- **Estouros (afterfire):** viram calor solto no gás dos primeiros 12 cm do cano do coletor, numa queima rápida (1,5 a 5 ms, mesma energia). O cano dá o corpo do estouro.
+- **O que o som do escape deixa de usar:** o eco simulado só no áudio (coletor e tubo, tecla P / `exhaust_resonance`), porque agora quem faz isso é a física. O rasp, o ruído do jato, o `jitter` e a impulse response continuam.
+
+O que muda no motor (exemplo: TRX250EX `a01`, com o cano do coletor de 1,5 m do script):
+
+| rpm | 2000 | 3000 | 4000 | 5000 | 6000 | 7000 | 8000 |
+|---|---|---|---|---|---|---|---|
+| Torque com caixas (N·m) | 12,6 | 16,0 | 17,3 | 22,1 | 27,0 | 26,8 | 29,8 |
+| Torque com canos (N·m) | 13,9 | 6,7 | 21,1 | 20,0 | 22,0 | 28,4 | 22,2 |
+
+Em 3000 rpm a onda refletida chega na porta com as duas válvulas abertas e empurra gás quente de volta para a admissão (um "buraco" de sintonia, comum em canos longos). Em 4000 e 7000 a onda de sucção chega na hora certa e ajuda. A potência máxima ficou mais perto de um 250 cc real (cerca de 20 kW em vez de 25 kW): o modelo de caixas enchia o cilindro com mistura fria demais (260 K; com os canos, 376 K, mais perto do real).
+
+Cuidados:
+
+- **Os scripts atuais foram ajustados com as caixas.** Com os canos, a força e a marcha lenta mudam (ex.: o `a09` passou a ficar em lenta a 2400 rpm em vez de 1360). Ajuste a borboleta de lenta e as medidas dos canos de novo.
+- **Dê medidas reais aos canos.** Se o script não diz o `collector_cross_section_area`, o padrão é um tubo de 4" (10 cm): grande demais para um quadriciclo. Num tubo largo, a junção funciona quase como uma ponta aberta para o cano do coletor.
+- **Custo:** o 250 cc roda 2× mais rápido que o tempo real; o V8 com escapes de 4,6 e 5,8 m leva 1,5 s para cada segundo (com caixas: 0,6 s). Para gravar loops tudo bem; para jogar ao vivo com V8 pode ficar pesado.
 
 ## Scripts que terminam com `run(...)`
 
@@ -47,7 +75,8 @@ engine engine(
     intake_sound: 0.0,       // som da admissão (padrão: desligado)
     mechanical_sound: 0.0,   // bloco + válvulas (padrão: desligado)
     afterfire: 0.25,         // estouros ao aliviar (0 = nunca, 1 = bastante, até 4)
-    exhaust_resonance: 1.0   // eco do tubo de escape e do coletor (0 = desliga, até 2)
+    exhaust_resonance: 1.0,  // eco do tubo de escape e do coletor (0 = desliga, até 2)
+    exhaust_pipes: 0.0       // 1 = canos de escape de verdade na física (veja a seção acima)
 )
 
 ignition_module ignition_module(
@@ -119,13 +148,16 @@ cd assets
 ../build-offline/engine-sim-render engines/atg-video-2/07_gm_ls.mr v8.wav full
 ```
 
-Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto morto até o limitador, segura 4 s e alivia), `on:RPM` e `off:RPM` (o dinamômetro segura o rpm com a borboleta aberta ou fechada, igual aos loops do jogo; ex.: `on:8000`). Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`, `ES_STARTER`, `ES_JITTER`, `ES_HFGAIN`, `ES_NOISE`. Por exemplo, `ES_RASP=0` desliga o rasp e `ES_STARTER=0` desliga o som do motor de arranque.
+O mesmo build gera o `gas-pipe-test`, que confere o cano 1D contra as contas de livro (tubo de choque, ressonância, perdas na parede e na ponta, vazão e conservação de massa e energia) e termina com código 0 se tudo passar.
+
+Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto morto até o limitador, segura 4 s e alivia), `on:RPM` e `off:RPM` (o dinamômetro segura o rpm com a borboleta aberta ou fechada, igual aos loops do jogo; ex.: `on:8000`). Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`, `ES_STARTER`, `ES_JITTER`, `ES_HFGAIN`, `ES_NOISE`, `ES_PIPES` (1 = canos de verdade, 0 = caixas). `ES_TRACE=arquivo.txt` grava, entre 5 e 5,2 s, as pressões do cilindro 1, da porta, da admissão e dos canos a cada passo da simulação, e `ENGINE_SIM_PROBE=1` mostra torque, potência e temperaturas dos canos a cada segundo. Por exemplo, `ES_RASP=0` desliga o rasp e `ES_STARTER=0` desliga o som do motor de arranque.
 
 ## Arquivos alterados
 
-- **Novos:** `include/audio_dsp.h`, `include/impulse_response_tone.h`, `tools/offline_render/*`, `LEIA-ME.md`
+- **Novos:** `include/gas_pipe.h`, `src/gas_pipe.cpp` (cano 1D), `include/pipe_network.h`, `src/pipe_network.cpp` (liga os canos às caixas), `tools/gas_pipe_test/main.cpp`, `include/audio_dsp.h`, `include/impulse_response_tone.h`, `tools/offline_render/*`, `LEIA-ME.md`
 - **Áudio:** `include/synthesizer.h`, `src/synthesizer.cpp`, `include/leveling_filter.h`, `src/leveling_filter.cpp`, `src/piston_engine_simulator.cpp`, `include/piston_engine_simulator.h`, `include/delay_filter.h`, `include/convolution_filter.h`, `src/convolution_filter.cpp`, `src/jitter_filter.cpp`, `include/ring_buffer.h`
 - **Combustão e ignição:** `include/combustion_chamber.h`, `src/combustion_chamber.cpp`, `include/ignition_module.h`, `src/ignition_module.cpp`, `scripting/include/ignition_module_node.h`
 - **Parâmetros:** `include/engine.h`, `src/engine.cpp`, `scripting/include/engine_node.h`, `es/objects/objects.mr`, `es/actions/actions.mr` (nó `run`)
 - **Interface:** `src/engine_sim_application.cpp` (teclas K/J/L/O/P e parâmetros do script), `README.md` (tabela de teclas), `CMakeLists.txt`
+- **Física do escape:** `include/exhaust_system.h`, `src/exhaust_system.cpp`, `include/gas_system.h`, `src/gas_system.cpp` (troca de gás com os canos)
 - **Portabilidade** (sem efeito no Windows): `include/gas_system.h`, `src/connecting_rod.cpp`, `scripting/include/object_reference_node.h`

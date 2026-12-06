@@ -4,6 +4,7 @@
 #include "part.h"
 
 #include "gas_system.h"
+#include "gas_pipe.h"
 #include "impulse_response.h"
 
 class ExhaustSystem : public Part {
@@ -29,6 +30,16 @@ class ExhaustSystem : public Part {
         virtual void destroy();
 
         void process(double dt);
+
+        // Real tailpipe (1D pipe with travelling waves) instead of a box
+        // emptying through a fixed restriction. The box becomes the small
+        // volume where the header primaries merge (junctionVolume).
+        void enablePipeModel(double junctionVolume);
+        inline bool isPipeModel() const { return m_pipeModel; }
+        inline GasPipe &getTailpipe() { return m_tailpipe; }
+
+        // Volume of gas that left the tailpipe since the last call [m^3]
+        double takeOutletVolume();
 
         inline int getIndex() const { return m_index; }
         inline double getLength() const { return m_length; }
@@ -58,6 +69,10 @@ class ExhaustSystem : public Part {
         int m_index;
 
         double m_flow;
+
+        GasPipe m_tailpipe;
+        bool m_pipeModel;
+        double m_outletVolume;
 };
 
 #endif /* ATG_ENGINE_SIM_EXHAUST_SYSTEM_H */

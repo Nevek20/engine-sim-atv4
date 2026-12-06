@@ -51,6 +51,9 @@ class Engine : public Part {
             double initialIntakeVolume = 0.0;
             double initialMechanicalVolume = 0.0;
             double afterfire = 0.25;
+
+            // 1: real exhaust pipes (1D, travelling waves); 0: boxes
+            double exhaustPipes = 0.0;
         };
 
     public:
@@ -120,6 +123,10 @@ class Engine : public Part {
         double getAfterfire() const { return m_afterfire; }
         void setAfterfire(double afterfire) { m_afterfire = afterfire; }
 
+        // Real exhaust pipes (1D, travelling waves) instead of boxes
+        bool getExhaustPipeModel() const { return m_exhaustPipeModel; }
+        void setExhaustPipeModel(bool enabled) { m_exhaustPipeModel = enabled; }
+
         virtual Simulator *createSimulator(Vehicle *vehicle, Transmission *transmission);
 
     protected:
@@ -153,6 +160,7 @@ class Engine : public Part {
         double m_initialIntakeVolume;
         double m_initialMechanicalVolume;
         double m_afterfire;
+        bool m_exhaustPipeModel = false;
 
         ExhaustSystem *m_exhaustSystems;
         int m_exhaustSystemCount;

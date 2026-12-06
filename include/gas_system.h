@@ -70,6 +70,11 @@ class GasSystem {
             double chokedFlowRateCached);
         double loseN(double dn, double E_k_per_mol);
         double gainN(double dn, double E_k_per_mol, const Mix &mix = {});
+
+        // Exchange with a 1D pipe (GasPipe): dn moles in (> 0) or out (< 0)
+        // carrying the energy dE (enthalpy + kinetic). Gas that leaves keeps
+        // the box's velocity, gas that comes in arrives at rest.
+        void exchange(double dn, double dE, const Mix &mix = {});
         void dissipateExcessVelocity();
 
         void updateVelocity(double dt, double beta = 1.0);

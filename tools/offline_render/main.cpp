@@ -260,6 +260,10 @@ int main(int argc, char **argv) {
     }
 
     engine->calculateDisplacement();
+#ifndef ES_ORIGINAL_SYNTH
+    // ES_PIPES=1: real exhaust pipes (1D) instead of boxes
+    if (const char *v = std::getenv("ES_PIPES")) engine->setExhaustPipeModel(std::atoi(v) != 0);
+#endif
     Simulator *simulator = engine->createSimulator(vehicle, transmission);
     simulator->setSimulationFrequency(static_cast<int>(engine->getSimulationFrequency()));
 
@@ -348,6 +352,28 @@ int main(int argc, char **argv) {
         simulator->startFrame(frameDt);
         const int steps = simulator->getFrameIterationCount();
         while (simulator->simulateStep()) {
+#ifndef ES_ORIGINAL_SYNTH
+            static FILE *trace = (std::getenv("ES_TRACE") != nullptr) ? std::fopen(std::getenv("ES_TRACE"), "w") : nullptr;
+            if (trace != nullptr && t > 5.0 && t < 5.2) {
+                CombustionChamber *ch = engine->getChamber(0);
+                CylinderHead *hd = ch->getCylinderHead();
+                const int ci = ch->getPiston()->getCylinderIndex();
+                std::fprintf(trace, "%.7f %.4f %.0f %.0f %.0f %.5f %.5f %.0f %.0f %.4g",
+                    t + simulator->getCurrentIteration() * simulator->getTimestep(),
+                    engine->getOutputCrankshaft()->getCycleAngle(),
+                    ch->m_system.pressure(), ch->m_exhaustRunnerAndPrimary.pressure(),
+                    ch->m_intakeRunnerAndManifold.pressure(),
+                    hd->exhaustValveLift(ci), hd->intakeValveLift(ci),
+                    engine->getExhaustSystem(0)->getSystem()->pressure(), ch->m_system.temperature(),
+                    ch->m_system.mix().p_inert);
+                if (ch->isPipeModel()) {
+                    GasPipe &pp = ch->m_primaryPipe;
+                    const int n = pp.getCellCount();
+                    std::fprintf(trace, " %.0f %.0f %.0f %.1f", pp.getCell(0).p, pp.getCell(n / 2).p, pp.getCell(n - 1).p, pp.getCell(0).u);
+                }
+                std::fprintf(trace, "\n");
+            }
+#endif
             if (probe) {
                 const double dt = simulator->getTimestep();
                 for (int i = 0; i < engine->getCylinderCount(); ++i) {
@@ -373,7 +399,13 @@ int main(int argc, char **argv) {
                     GasSystem *gs = ex->getSystem();
                     const double fdt = dt / static_cast<PistonEngineSimulator *>(simulator)->getFluidSimulationSteps();
                     const double conc = gs->n() / gs->volume();
-                    const double v = std::abs(ex->getFlow()) / fdt / (conc * ex->getCollectorCrossSectionArea());
+                    double v = std::abs(ex->getFlow()) / fdt / (conc * ex->getCollectorCrossSectionArea());
+#ifndef ES_ORIGINAL_SYNTH
+                    if (ex->isPipeModel()) {
+                        GasPipe &tp = ex->getTailpipe();
+                        v = std::abs(tp.getCell(tp.getCellCount() - 1).u);
+                    }
+#endif
                     pr_vout = std::max(pr_vout, v);
                     pr_vout_sum += v; ++pr_vout_n;
                 }
@@ -428,6 +460,23 @@ int main(int argc, char **argv) {
                     pr_vmax, pr_q / 1e3, pr_dp / 1e3, pr_pcyl / 1e6, pr_exP / 1e3, pr_plmin / 1e3, pr_plmax / 1e3);
                 std::printf("   intake q: max=%.3f kPa mean=%.3f kPa\n", pr_qin / 1e3, pr_qin_sum / std::max(1, pr_qin_n) / 1e3);
                 std::printf("   tailpipe v: max=%.1f m/s mean=%.1f m/s\n", pr_vout, pr_vout_sum / std::max(1, pr_vout_n));
+                std::printf("   dyno torque=%.1f N m  power=%.2f kW\n",
+                    simulator->getFilteredDynoTorque(), simulator->getDynoPower() / 1000.0);
+#ifndef ES_ORIGINAL_SYNTH
+                if (engine->getExhaustSystem(0)->isPipeModel()) {
+                    CombustionChamber *ch = engine->getChamber(0);
+                    GasPipe &pp = ch->m_primaryPipe;
+                    GasPipe &tp = engine->getExhaustSystem(0)->getTailpipe();
+                    GasSystem *jb = engine->getExhaustSystem(0)->getSystem();
+                    std::printf("   pipes: port T=%.0f K | primary T in/mid/out=%.0f/%.0f/%.0f K wall=%.0f K"
+                        " | junction p=%.1f kPa T=%.0f K | tail T=%.0f/%.0f K wall=%.0f K\n",
+                        ch->m_exhaustRunnerAndPrimary.temperature(),
+                        pp.getTemperature(0), pp.getTemperature(pp.getCellCount() / 2),
+                        pp.getTemperature(pp.getCellCount() - 1), pp.getWallTemperature(),
+                        jb->pressure() / 1000.0, jb->temperature(),
+                        tp.getTemperature(0), tp.getTemperature(tp.getCellCount() - 1), tp.getWallTemperature());
+                }
+#endif
                 pr_vout = pr_vout_sum = 0; pr_vout_n = 0;
                 pr_q = pr_dp = 0; pr_qin = 0; pr_qin_sum = 0; pr_qin_n = 0;
                 pr_vmax = pr_pcyl = pr_fuel = pr_plmax = 0; pr_exP = -1e9; pr_plmin = 1e12;

@@ -68,10 +68,10 @@ set(ES_CORE_SRC
     audio_buffer camshaft crankshaft combustion_chamber connecting_rod
     convolution_filter cylinder_bank cylinder_head delay_filter
     derivative_filter direct_throttle_linkage dynamometer engine
-    exhaust_system feedback_comb_filter filter fuel function gas_system
+    exhaust_system feedback_comb_filter filter fuel function gas_pipe gas_system
     gaussian_filter governor ignition_module impulse_response intake
     jitter_filter leveling_filter low_pass_filter part piston
-    piston_engine_simulator simulator standard_valvetrain starter_motor
+    pipe_network piston_engine_simulator simulator standard_valvetrain starter_motor
     synthesizer throttle transmission utilities valvetrain vehicle
     vehicle_drag_constraint vtec_valvetrain)
 set(ES_CORE_FILES "")
@@ -97,3 +97,6 @@ if (NOT MSVC AND NOT APPLE)
     # the duplicated definitions are identical.
     target_link_options(engine-sim-render PRIVATE -Wl,--allow-multiple-definition)
 endif ()
+
+# Checks of the 1D exhaust pipe solver against textbook results
+add_executable(gas-pipe-test ../gas_pipe_test/main.cpp ${ES_ROOT}/src/gas_pipe.cpp)

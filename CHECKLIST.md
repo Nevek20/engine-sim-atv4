@@ -20,16 +20,19 @@ do real. Detalhes de cada item feito: [LEIA-ME.md](LEIA-ME.md).
 - [x] `jitter` só pesa em carga: marcha lenta sem chiado
 - [x] Tom das impulse responses aplainado: marcha lenta sem médios demais
 - [x] Renderizador offline (`tools/offline_render`), com cenários de rpm fixo iguais aos loops do jogo
+- [x] **Canos do escape de verdade** (opcional, `exhaust_pipes: 1.0`): a onda
+      corre pelo coletor e pelo escape e age no motor (sintonia de escape,
+      puxada e refluxo do gás queimado). O som é o gás saindo pela ponteira.
 
 ## A fazer
 
-Hoje, na física, os canos e dutos são "caixas": o gás entra e sai, mas a
-onda de pressão não corre por eles.
+Na física, a admissão ainda é feita de "caixas": o gás entra e sai, mas a
+onda de pressão não corre por ela. O escape já pode usar canos de verdade.
 
-- [ ] **Canos do escape de verdade:** a onda corre pelo coletor e pelo
-      escape e age no motor (sintonia de escape, puxada do gás queimado).
-      O som passa a ser a onda saindo pela ponteira. Vai mudar a força e a
-      lenta dos motores: refazer os ajustes do `gerar_motores.py`.
+- [ ] **Ajustar os motores para os canos:** dar medidas reais aos canos
+      (`collector_cross_section_area`, comprimentos) e refazer a lenta e a
+      força no `gerar_motores.py` com `exhaust_pipes: 1.0`.
+- [ ] **Canos mais rápidos** para usar com V8 ao vivo (hoje 1,5× o tempo real).
 - [ ] **Admissão de verdade:** onda nos dutos de admissão (efeito ram) e
       som da admissão vindo dela.
 - [ ] **Motor 2 tempos:** janelas no cilindro, cárter que bombeia a mistura

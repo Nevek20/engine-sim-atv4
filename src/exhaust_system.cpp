@@ -1,6 +1,9 @@
 #include "../include/exhaust_system.h"
 
 #include "../include/units.h"
+#include "../include/pipe_network.h"
+
+#include <algorithm>
 
 ExhaustSystem::ExhaustSystem() {
     m_primaryFlowRate = 0;
@@ -13,6 +16,8 @@ ExhaustSystem::ExhaustSystem() {
     m_flow = 0;
     m_index = -1;
     m_impulseResponse = nullptr;
+    m_pipeModel = false;
+    m_outletVolume = 0;
 }
 
 ExhaustSystem::~ExhaustSystem() {
@@ -57,7 +62,48 @@ void ExhaustSystem::destroy() {
     /* void */
 }
 
+void ExhaustSystem::enablePipeModel(double junctionVolume) {
+    const double area = std::max(m_collectorCrossSectionArea, units::area(1.0, units::cm2));
+    m_system.initialize(
+        units::pressure(1.0, units::atm),
+        junctionVolume,
+        units::celcius(25.0));
+    m_system.setGeometry(
+        junctionVolume / area,
+        std::sqrt(area),
+        1.0,
+        0.0);
+
+    GasPipe::Parameters params = pipe_network::defaultParameters();
+    params.length = std::max(m_length, units::distance(5.0, units::cm));
+    params.area = area;
+    params.wallTemperature = units::celcius(150.0);
+    m_tailpipe.initialize(params, units::pressure(1.0, units::atm), units::celcius(25.0));
+
+    m_pipeModel = true;
+    m_outletVolume = 0;
+}
+
+double ExhaustSystem::takeOutletVolume() {
+    const double volume = m_outletVolume;
+    m_outletVolume = 0;
+    return volume;
+}
+
 void ExhaustSystem::process(double dt) {
+    if (m_pipeModel) {
+        pipe_network::advance(&m_tailpipe, &m_system, nullptr, dt);
+
+        // Spread evenly over the fluid steps (the pipe runs every few)
+        const double mass = m_tailpipe.getRightOutflow() * dt;
+        m_outletVolume += mass / m_tailpipe.getCell(m_tailpipe.getCellCount() - 1).rho;
+        m_flow = -mass / units::AirMolecularMass;
+
+        m_system.dissipateExcessVelocity();
+        m_system.updateVelocity(dt, m_velocityDecay);
+        return;
+    }
+
     GasSystem::Mix airMix;
     airMix.p_fuel = 0;
     airMix.p_inert = 1.0;
