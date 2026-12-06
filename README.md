@@ -1,3 +1,14 @@
+# engine-sim-atv4
+
+Fork do [Engine Simulator](https://github.com/ange-yaghi/engine-sim) (AngeTheGreat, commit `85f7c3b`) adaptado para o remake do ATV Offroad Fury 4: som de motor mais realista e um renderizador offline para gravar os loops dos ATVs, buggies e trucks do jogo.
+
+- **O que mudou e como compilar:** [LEIA-ME.md](LEIA-ME.md)
+- **O que já foi feito e o que falta:** [CHECKLIST.md](CHECKLIST.md)
+
+O README original do Engine Simulator segue abaixo.
+
+---
+
 # Engine Simulator
 ![Alt text](docs/public/screenshots/screenshot_v01.png?raw=true)
 ---
