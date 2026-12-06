@@ -119,7 +119,7 @@ cd assets
 ../build-offline/engine-sim-render engines/atg-video-2/07_gm_ls.mr v8.wav full
 ```
 
-Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto morto até o limitador, segura 4 s e alivia). Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`, `ES_STARTER`, `ES_JITTER`, `ES_HFGAIN`, `ES_NOISE`. Por exemplo, `ES_RASP=0` desliga o rasp e `ES_STARTER=0` desliga o som do motor de arranque.
+Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto morto até o limitador, segura 4 s e alivia), `on:RPM` e `off:RPM` (o dinamômetro segura o rpm com a borboleta aberta ou fechada, igual aos loops do jogo; ex.: `on:8000`). Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`, `ES_STARTER`, `ES_JITTER`, `ES_HFGAIN`, `ES_NOISE`. Por exemplo, `ES_RASP=0` desliga o rasp e `ES_STARTER=0` desliga o som do motor de arranque.
 
 ## Arquivos alterados
 
