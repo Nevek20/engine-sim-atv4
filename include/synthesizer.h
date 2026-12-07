@@ -59,8 +59,8 @@ class Synthesizer {
             float levelerCompression = 0.9f;
 
             // Starter motor: gear whine, electric motor and solenoid click.
-            // 0 disables it.
-            float starterVolume = 1.0f;
+            // Off by default (0); 1 turns it on.
+            float starterVolume = 0.0f;
         };
 
         struct Parameters {
