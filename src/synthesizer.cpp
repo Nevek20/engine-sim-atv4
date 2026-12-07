@@ -251,6 +251,7 @@ void Synthesizer::initialize(const Parameters &p) {
     m_exhaustBus.setPeakTiming(0.06f, 0.02f);
     m_exhaustBus.setMaxGainRise(200.0f);
     m_antialiasing.setCutoffFrequency(m_audioSampleRate * 0.45f, m_audioSampleRate);
+    m_rawAntialiasing.setCutoffFrequency(m_audioSampleRate * 0.45f, m_audioSampleRate);
 
     std::memset(m_limiterDelay, 0, sizeof(m_limiterDelay));
     m_limiterIndex = 0;
@@ -863,6 +864,13 @@ int16_t Synthesizer::renderAudio(int inputSample) {
 
     float intake = 0.0f, mechanical = 0.0f;
     renderEngineBay(inputSample, params, &intake, &mechanical);
+
+    if (m_rawOutput) {
+        float raw = params.exhaustVolume * signal;
+        if (params.intakeVolume > 0) raw += params.intakeVolume * IntakeMix * intake;
+        if (params.mechanicalVolume > 0) raw += params.mechanicalVolume * MechanicalMix * mechanical;
+        m_rawSamples.push_back(params.volume * m_rawAntialiasing.fast_f(raw));
+    }
 
     // Level each layer against its own history, then mix
     m_exhaustBus.p_compression = params.levelerCompression;

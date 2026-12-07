@@ -149,6 +149,13 @@ cd assets
 ../build-offline/engine-sim-render engines/atg-video-2/07_gm_ls.mr v8.wav full
 ```
 
+O mesmo build gera também duas ferramentas para jogos, com a mesma saída das do remake do ATV Offroad Fury 4 (`tools/engine_sim_dyno` lá), mas com o som desta versão:
+
+- **`engine-sim-dyno motor.mr [lenta] [passo]`:** dinamômetro sem tela. Mede a marcha lenta e a curva de potência com a borboleta toda aberta.
+- **`engine-sim-gravar motor.mr pasta [passo] [rpm_inicial]`:** grava os loops do motor com o dinamômetro segurando cada rpm: `lenta.f32`, `on_RRRR.f32` (borboleta aberta) e `off_RRRR.f32` (borboleta fechada), em float32 mono 44100 Hz. O som sai antes dos compressores e do nivelador automático, num volume fixo, então os loops mantêm a diferença real de volume entre lenta, acelerando e soltando. Sem estouros no escape (um loop repetiria o mesmo estouro a cada 2 s; `ES_AFTERFIRE` liga de volta).
+
+As duas mudam sozinhas para a pasta `assets/` desta árvore, então dá para chamar de qualquer lugar. `ES_PIPES` também vale nelas.
+
 O mesmo build gera o `gas-pipe-test`, que confere o cano 1D contra as contas de livro (tubo de choque, ressonância, perdas na parede e na ponta, vazão e conservação de massa e energia) e termina com código 0 se tudo passar.
 
 Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto morto até o limitador, segura 4 s e alivia), `on:RPM` e `off:RPM` (o dinamômetro segura o rpm com a borboleta aberta ou fechada, igual aos loops do jogo; ex.: `on:8000`). Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`, `ES_STARTER`, `ES_JITTER`, `ES_HFGAIN`, `ES_NOISE`, `ES_PIPES` (1 = canos de verdade, 0 = caixas). `ES_TRACE=arquivo.txt` grava, entre 5 e 5,2 s (ou a partir de `ES_TRACE_FROM` segundos), as pressões do cilindro 1, da porta, da admissão e dos canos a cada passo da simulação, e `ENGINE_SIM_PROBE=1` mostra torque, potência e temperaturas dos canos a cada segundo. Por exemplo, `ES_RASP=0` desliga o rasp e `ES_STARTER=1` liga o som do motor de arranque.
@@ -156,7 +163,7 @@ Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto mort
 ## Arquivos alterados
 
 - **Novos:** `include/gas_pipe.h`, `src/gas_pipe.cpp` (cano 1D), `include/pipe_network.h`, `src/pipe_network.cpp` (liga os canos às caixas), `tools/gas_pipe_test/main.cpp`, `include/audio_dsp.h`, `include/impulse_response_tone.h`, `tools/offline_render/*`, `LEIA-ME.md`
-- **Áudio:** `include/synthesizer.h`, `src/synthesizer.cpp`, `include/leveling_filter.h`, `src/leveling_filter.cpp`, `src/piston_engine_simulator.cpp`, `include/piston_engine_simulator.h`, `include/delay_filter.h`, `include/convolution_filter.h`, `src/convolution_filter.cpp`, `src/jitter_filter.cpp`, `include/ring_buffer.h`
+- **Áudio:** `include/synthesizer.h`, `src/synthesizer.cpp` (incluindo a saída sem nivelador para gravar loops), `include/leveling_filter.h`, `src/leveling_filter.cpp`, `src/piston_engine_simulator.cpp`, `include/piston_engine_simulator.h`, `include/delay_filter.h`, `include/convolution_filter.h`, `src/convolution_filter.cpp`, `src/jitter_filter.cpp`, `include/ring_buffer.h`
 - **Combustão e ignição:** `include/combustion_chamber.h`, `src/combustion_chamber.cpp`, `include/ignition_module.h`, `src/ignition_module.cpp`, `scripting/include/ignition_module_node.h`
 - **Parâmetros:** `include/engine.h`, `src/engine.cpp`, `scripting/include/engine_node.h`, `es/objects/objects.mr`, `es/actions/actions.mr` (nó `run`)
 - **Interface:** `src/engine_sim_application.cpp` (teclas K/J/L/O/P e parâmetros do script), `README.md` (tabela de teclas), `CMakeLists.txt`

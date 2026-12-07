@@ -98,5 +98,16 @@ if (NOT MSVC AND NOT APPLE)
     target_link_options(engine-sim-render PRIVATE -Wl,--allow-multiple-definition)
 endif ()
 
+# Dynamometer and loop recorder for games (same output as the tools of the
+# ATV Offroad Fury 4 remake). They run from the assets/ folder of this tree.
+foreach (tool dyno gravar)
+    add_executable(engine-sim-${tool} ${tool}.cpp)
+    target_link_libraries(engine-sim-${tool} engine-sim-core-offline Threads::Threads)
+    target_compile_definitions(engine-sim-${tool} PRIVATE ES_DIR="${ES_ROOT}/assets")
+    if (NOT MSVC AND NOT APPLE)
+        target_link_options(engine-sim-${tool} PRIVATE -Wl,--allow-multiple-definition)
+    endif ()
+endforeach ()
+
 # Checks of the 1D exhaust pipe solver against textbook results
 add_executable(gas-pipe-test ../gas_pipe_test/main.cpp ${ES_ROOT}/src/gas_pipe.cpp)

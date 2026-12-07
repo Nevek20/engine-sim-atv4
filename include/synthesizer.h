@@ -11,6 +11,7 @@
 #include "audio_dsp.h"
 
 #include <cinttypes>
+#include <vector>
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -230,6 +231,14 @@ class Synthesizer {
 
         int16_t renderAudio(int inputOffset);
 
+        // Loop recording: also keeps the mix as it is before the automatic
+        // gain stages (layer compressors, leveler, limiter), at a fixed
+        // scale, so the loudness of separate recordings (idle, on and off
+        // throttle at each rpm) can be compared. Intake and mechanical
+        // layers, if turned on, enter uncalibrated.
+        void setRawOutput(bool enabled) { m_rawOutput = enabled; }
+        std::vector<float> m_rawSamples;
+
         double getLevelerGain();
         AudioParameters getAudioParameters();
         void setAudioParameters(const AudioParameters &params);
@@ -241,6 +250,8 @@ class Synthesizer {
         float renderStarter(int inputSample, const AudioParameters &params);
 
         ButterworthLowPassFilter<float> m_antialiasing;
+        ButterworthLowPassFilter<float> m_rawAntialiasing;
+        bool m_rawOutput = false;
         LevelingFilter m_levelingFilter;
 
         // Per layer compressors ("buses"). Each layer is leveled against its
