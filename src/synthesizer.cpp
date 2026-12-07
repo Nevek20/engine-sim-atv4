@@ -66,6 +66,7 @@ namespace {
     constexpr float StarterMeshGain = 0.6f;
     constexpr float StarterMotorGain = 0.5f;
     constexpr float StarterClickGain = 0.25f;
+    constexpr float StarterMeshCutoff = 1800.0f;   // [Hz] gear whine through the housing
 
     // Compression of the final mix (the layers are already compressed)
     constexpr float MasterCompression = 0.3f;
@@ -212,7 +213,7 @@ void Synthesizer::initialize(const Parameters &p) {
         // Starter motor
         b.starterEnvelope.setTimeConstant(0.015f, fs);
         b.gearRattle.setCutoff(180.0f, fs);
-        b.brushNoise.setParameters(3800.0f, 0.9f, fs);
+        b.brushNoise.setParameters(1500.0f, 0.9f, fs);
         b.clickThump.setParameters(140.0f, 5.0f, fs);
         b.clickMetal[0].setParameters(3100.0f, 18.0f, fs);
         b.clickMetal[1].setParameters(5700.0f, 22.0f, fs);
@@ -610,23 +611,40 @@ float Synthesizer::renderStarter(int inputSample, const AudioParameters &params)
     b.meshPhase += meshHz / fs;
     b.meshPhase -= std::floor(b.meshPhase);
     const float pm = twoPi * static_cast<float>(b.meshPhase);
+    //
+    // The gears sit behind the starter housing and the crankcase, which let
+    // little of a tooth whine above a few kHz through: an engine cranked
+    // fast (a small engine at 1000 rpm and more: 2-3 kHz on the ring gear)
+    // would otherwise whistle instead of whirring.
     float mesh = 0.0f;
     const float harmonics[] = { 1.0f, 0.45f, 0.25f, 0.12f };
     for (int k = 0; k < 4; ++k) {
-        if ((k + 1) * meshHz < nyquist) mesh += harmonics[k] * std::sin((k + 1) * pm);
+        const float f = (k + 1) * meshHz;
+        if (f >= nyquist) continue;
+        const float x = f / StarterMeshCutoff;
+        mesh += harmonics[k] / (1.0f + x * x) * std::sin((k + 1) * pm);
     }
     const float rattle = 1.0f + 2.0f * b.gearRattle.process(b.noise.gaussian());
     const float meshAudible = audio_dsp::clamp01(meshHz / 60.0f);
-    const float meshLevel = meshAudible * (0.35f + 0.65f * load);
+
+    // Gears loaded (cranking, mostly on each compression) whine; gears
+    // that only turn along (the engine runs by itself and the clutch of the
+    // starter slips) barely do.
+    const float meshLevel = meshAudible * (0.12f + 0.88f * load);
 
     // Electric motor: magnetic hum (4 poles), commutator ripple and brush
     // noise. Louder when it works hard (current), quieter free running.
     b.motorPhase += motorHz / fs;
     b.motorPhase -= std::floor(b.motorPhase);
     const float pa = twoPi * static_cast<float>(b.motorPhase);
-    const float hum = (4.0f * motorHz < nyquist) ? std::sin(4.0f * pa) : 0.0f;
+    // (through the same housing as the gears)
+    auto housing = [](float f) {
+        const float x = f / StarterMeshCutoff;
+        return 1.0f / (1.0f + x * x);
+    };
+    const float hum = (4.0f * motorHz < nyquist) ? housing(4.0f * motorHz) * std::sin(4.0f * pa) : 0.0f;
     const float ripple = std::sin(24.0f * pa);
-    const float commutator = (24.0f * motorHz < nyquist) ? ripple : 0.0f;
+    const float commutator = (24.0f * motorHz < nyquist) ? housing(24.0f * motorHz) * ripple : 0.0f;
     b.brushNoise.process(b.noise.gaussian());
     const float brush = b.brushNoise.band() * (0.6f + 0.4f * ripple);
     const float motorAudible = audio_dsp::clamp01(motorHz / 5.0f);
