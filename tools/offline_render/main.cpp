@@ -464,6 +464,16 @@ int main(int argc, char **argv) {
                 std::printf("   vmax=%.0f m/s  q=%.1f kPa  dP=%.1f kPa  pcyl=%.2f MPa  exP=%.1f kPa  plenum=[%.1f..%.1f] kPa\n",
                     pr_vmax, pr_q / 1e3, pr_dp / 1e3, pr_pcyl / 1e6, pr_exP / 1e3, pr_plmin / 1e3, pr_plmax / 1e3);
                 std::printf("   intake q: max=%.3f kPa mean=%.3f kPa\n", pr_qin / 1e3, pr_qin_sum / std::max(1, pr_qin_n) / 1e3);
+                {
+                    // Air drawn in, against the displacement filled with air
+                    // at 25 C and 1 atm (volumetric efficiency)
+                    const double air = engine->getIntakeFlowRate() * units::AirMolecularMass;
+                    const double ideal = engine->getDisplacement() * std::abs(engine->getRpm()) / 120.0
+                        * units::pressure(1.0, units::atm) / (constants::R * units::celcius(25.0))
+                        * units::AirMolecularMass;
+                    std::printf("   air: %.1f g/s  volumetric efficiency %.0f%%\n",
+                        air * 1E3, (ideal > 0) ? 100.0 * air / ideal : 0.0);
+                }
                 std::printf("   tailpipe v: max=%.1f m/s mean=%.1f m/s\n", pr_vout, pr_vout_sum / std::max(1, pr_vout_n));
                 std::printf("   dyno torque=%.1f N m  power=%.2f kW\n",
                     simulator->getFilteredDynoTorque(), simulator->getDynoPower() / 1000.0);

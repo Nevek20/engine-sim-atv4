@@ -5,10 +5,14 @@
 //
 //   engine-sim-dyno <engine.mr> [lenta] [rpm step]
 //
-// "lenta": idle only.
+// "lenta": idle only. Each rpm of the curve also shows the air drawn in
+// against the displacement filled with air at 25 C, 1 atm ("ar", the
+// volumetric efficiency; well above 100% means mixture blowing straight
+// through into the exhaust during the valve overlap).
 
 #include "offline_common.h"
 
+#include "../../include/constants.h"
 #include "../../include/ignition_module.h"
 
 namespace {
@@ -67,17 +71,23 @@ int main(int argc, char **argv) {
     for (int rpm = 1500; rpm <= static_cast<int>(redline + 1); rpm += step) {
         sim->m_dyno.m_rotationSpeed = units::rpm(rpm);
         run(sim, 1.2);
-        double t = 0;
+        double t = 0, air = 0;
         int m = 0;
         for (int k = 0; k < 30; ++k) {
             run(sim, 1 / 60.0);
             t += sim->getFilteredDynoTorque();
+            air += e->getIntakeFlowRate();
             ++m;
         }
         t /= m;
+        air /= m;
         const double tNm = units::convert(t, units::Nm);
         const double hp = units::convert(t * units::rpm(rpm), units::hp);
-        std::printf("  %5d rpm  %6.1f N.m  %6.1f hp\n", rpm, tNm, hp);
+
+        // air drawn in against the displacement filled at 25 C, 1 atm
+        const double ideal = e->getDisplacement() * rpm / 120.0
+            * units::pressure(1.0, units::atm) / (constants::R * units::celcius(25.0));
+        std::printf("  %5d rpm  %6.1f N.m  %6.1f hp  ar %3.0f%%\n", rpm, tNm, hp, 100.0 * air / ideal);
         if (hp > peakHp) { peakHp = hp; rpmHp = rpm; }
         if (tNm > peakT) { peakT = tNm; rpmT = rpm; }
     }
