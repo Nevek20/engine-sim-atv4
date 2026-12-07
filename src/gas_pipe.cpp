@@ -84,7 +84,6 @@ void GasPipe::initialize(const Parameters &params, double pressure, double tempe
 
     m_leftOutflow = m_rightOutflow = 0.0;
     m_maxSpeedValid = false;
-    m_pendingTime = 0.0;
     m_radiationVelocity[0] = m_radiationVelocity[1] = 0.0;
 }
 

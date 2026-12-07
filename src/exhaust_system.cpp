@@ -18,6 +18,7 @@ ExhaustSystem::ExhaustSystem() {
     m_impulseResponse = nullptr;
     m_pipeModel = false;
     m_outletVolume = 0;
+    m_pipeClock = nullptr;
 }
 
 ExhaustSystem::~ExhaustSystem() {
@@ -62,7 +63,8 @@ void ExhaustSystem::destroy() {
     /* void */
 }
 
-void ExhaustSystem::enablePipeModel(double junctionVolume) {
+void ExhaustSystem::enablePipeModel(double junctionVolume, pipe_network::Clock *clock) {
+    m_pipeClock = clock;
     const double area = std::max(m_collectorCrossSectionArea, units::area(1.0, units::cm2));
     m_system.initialize(
         units::pressure(1.0, units::atm),
@@ -92,7 +94,7 @@ double ExhaustSystem::takeOutletVolume() {
 
 void ExhaustSystem::process(double dt) {
     if (m_pipeModel) {
-        pipe_network::advance(&m_tailpipe, &m_system, nullptr, dt);
+        pipe_network::advance(&m_tailpipe, &m_system, nullptr, m_pipeClock);
 
         // Spread evenly over the fluid steps (the pipe runs every few)
         const double mass = m_tailpipe.getRightOutflow() * dt;

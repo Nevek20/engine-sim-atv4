@@ -5,6 +5,7 @@
 
 #include "gas_system.h"
 #include "gas_pipe.h"
+#include "pipe_network.h"
 #include "impulse_response.h"
 
 class ExhaustSystem : public Part {
@@ -34,7 +35,7 @@ class ExhaustSystem : public Part {
         // Real tailpipe (1D pipe with travelling waves) instead of a box
         // emptying through a fixed restriction. The box becomes the small
         // volume where the header primaries merge (junctionVolume).
-        void enablePipeModel(double junctionVolume);
+        void enablePipeModel(double junctionVolume, pipe_network::Clock *clock);
         inline bool isPipeModel() const { return m_pipeModel; }
         inline GasPipe &getTailpipe() { return m_tailpipe; }
 
@@ -73,6 +74,7 @@ class ExhaustSystem : public Part {
         GasPipe m_tailpipe;
         bool m_pipeModel;
         double m_outletVolume;
+        pipe_network::Clock *m_pipeClock;
 };
 
 #endif /* ATG_ENGINE_SIM_EXHAUST_SYSTEM_H */

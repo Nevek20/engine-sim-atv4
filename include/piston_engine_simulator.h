@@ -132,6 +132,7 @@ class PistonEngineSimulator : public Simulator {
 
         int m_fluidSimulationSteps;
         bool m_exhaustPipeModel = false;
+        pipe_network::Clock m_pipeClock;
 };
 
 #endif /* ATG_ENGINE_SIM_PISTON_ENGINE_SIMULATOR_H */

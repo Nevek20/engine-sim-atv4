@@ -44,16 +44,17 @@ O que acontece com ele ligado:
 - **Medidas usadas:** cano do coletor = `primary_tube_length` + `primary_length` do cilindro, com a área do `exhaust_runner_cross_section_area`. Tubo do escape = `length` do `exhaust_system`, com a área do `collector_cross_section_area`. O `primary_flow_rate` e o `outlet_flow_rate` não são usados (quem restringe agora é o próprio cano).
 - **Perdas de verdade:** atrito na parede, calor perdido para a parede (a parede tem temperatura própria, que esquenta e esfria devagar), perdas da onda na camada de gás junto da parede, e a ponteira irradia som: notas graves voltam quase inteiras para dentro do cano, agudas saem mais. Testado contra as contas de livro: tubo de choque, frequência de ressonância do tubo (exata, com a correção de ponta de 0,6 raio), vazão de bocal e conservação de massa e energia.
 - **Estouros (afterfire):** viram calor solto no gás dos primeiros 12 cm do cano do coletor, numa queima rápida (1,5 a 5 ms, mesma energia). O cano dá o corpo do estouro.
+- **Os canos andam juntos:** a física dos canos precisa de passos maiores que os do resto do motor, então ela é calculada a cada 2 ou 3 passos. Todos os canos fazem isso no mesmo passo. Antes, cada cano tinha o seu ritmo, e o descompasso entre o cano do coletor e o tubo do escape fazia a junção "cantar": um apito fino (1 a 2 kHz) na partida e na lenta, que subia conforme o gás esquentava.
 - **O que o som do escape deixa de usar:** o eco simulado só no áudio (coletor e tubo, tecla P / `exhaust_resonance`), porque agora quem faz isso é a física. O rasp, o ruído do jato, o `jitter` e a impulse response continuam.
 
-O que muda no motor (exemplo: TRX250EX `a01`, com o cano do coletor de 1,5 m do script):
+O que muda no motor (exemplo: TRX250EX `a01`, com o cano do coletor de 1,5 m do script; média de 3 s com o dinamômetro segurando o rpm, a leitura varia uns ±3 N·m de um segundo para outro):
 
 | rpm | 2000 | 3000 | 4000 | 5000 | 6000 | 7000 | 8000 |
 |---|---|---|---|---|---|---|---|
-| Torque com caixas (N·m) | 12,6 | 16,0 | 17,3 | 22,1 | 27,0 | 26,8 | 29,8 |
-| Torque com canos (N·m) | 13,9 | 6,7 | 21,1 | 20,0 | 22,0 | 28,4 | 22,2 |
+| Torque com caixas (N·m) | 11,7 | 15,1 | 18,1 | 22,7 | 26,9 | 27,9 | 30,7 |
+| Torque com canos (N·m) | 13,1 | 6,3 | 20,3 | 19,7 | 22,2 | 24,8 | 21,4 |
 
-Em 3000 rpm a onda refletida chega na porta com as duas válvulas abertas e empurra gás quente de volta para a admissão (um "buraco" de sintonia, comum em canos longos). Em 4000 e 7000 a onda de sucção chega na hora certa e ajuda. A potência máxima ficou mais perto de um 250 cc real (cerca de 20 kW em vez de 25 kW): o modelo de caixas enchia o cilindro com mistura fria demais (260 K; com os canos, 376 K, mais perto do real).
+Em 3000 rpm a onda refletida chega na porta com as duas válvulas abertas e empurra gás quente de volta para a admissão (um "buraco" de sintonia, comum em canos longos). Em 2000 e 4000 a onda de sucção chega na hora certa e ajuda. A potência máxima ficou mais perto de um 250 cc real (cerca de 18 kW em vez de 26 kW): o modelo de caixas enchia o cilindro com mistura fria demais (260 K; com os canos, 376 K, mais perto do real).
 
 Cuidados:
 
@@ -150,7 +151,7 @@ cd assets
 
 O mesmo build gera o `gas-pipe-test`, que confere o cano 1D contra as contas de livro (tubo de choque, ressonância, perdas na parede e na ponta, vazão e conservação de massa e energia) e termina com código 0 se tudo passar.
 
-Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto morto até o limitador, segura 4 s e alivia), `on:RPM` e `off:RPM` (o dinamômetro segura o rpm com a borboleta aberta ou fechada, igual aos loops do jogo; ex.: `on:8000`). Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`, `ES_STARTER`, `ES_JITTER`, `ES_HFGAIN`, `ES_NOISE`, `ES_PIPES` (1 = canos de verdade, 0 = caixas). `ES_TRACE=arquivo.txt` grava, entre 5 e 5,2 s, as pressões do cilindro 1, da porta, da admissão e dos canos a cada passo da simulação, e `ENGINE_SIM_PROBE=1` mostra torque, potência e temperaturas dos canos a cada segundo. Por exemplo, `ES_RASP=0` desliga o rasp e `ES_STARTER=0` desliga o som do motor de arranque.
+Cenários disponíveis: `full`, `idle`, `pull`, `limiter` (acelera em ponto morto até o limitador, segura 4 s e alivia), `on:RPM` e `off:RPM` (o dinamômetro segura o rpm com a borboleta aberta ou fechada, igual aos loops do jogo; ex.: `on:8000`). Para testes A/B, dá para usar variáveis de ambiente: `ES_RASP`, `ES_RESONANCE`, `ES_INTAKE`, `ES_MECH`, `ES_AFTERFIRE`, `ES_COMPRESSION`, `ES_CONVOLUTION`, `ES_STARTER`, `ES_JITTER`, `ES_HFGAIN`, `ES_NOISE`, `ES_PIPES` (1 = canos de verdade, 0 = caixas). `ES_TRACE=arquivo.txt` grava, entre 5 e 5,2 s (ou a partir de `ES_TRACE_FROM` segundos), as pressões do cilindro 1, da porta, da admissão e dos canos a cada passo da simulação, e `ENGINE_SIM_PROBE=1` mostra torque, potência e temperaturas dos canos a cada segundo. Por exemplo, `ES_RASP=0` desliga o rasp e `ES_STARTER=0` desliga o som do motor de arranque.
 
 ## Arquivos alterados
 

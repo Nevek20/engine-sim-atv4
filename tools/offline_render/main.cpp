@@ -354,7 +354,8 @@ int main(int argc, char **argv) {
         while (simulator->simulateStep()) {
 #ifndef ES_ORIGINAL_SYNTH
             static FILE *trace = (std::getenv("ES_TRACE") != nullptr) ? std::fopen(std::getenv("ES_TRACE"), "w") : nullptr;
-            if (trace != nullptr && t > 5.0 && t < 5.2) {
+            static const double traceFrom = (std::getenv("ES_TRACE_FROM") != nullptr) ? std::atof(std::getenv("ES_TRACE_FROM")) : 5.0;
+            if (trace != nullptr && t > traceFrom && t < traceFrom + 0.2) {
                 CombustionChamber *ch = engine->getChamber(0);
                 CylinderHead *hd = ch->getCylinderHead();
                 const int ci = ch->getPiston()->getCylinderIndex();
@@ -369,7 +370,11 @@ int main(int argc, char **argv) {
                 if (ch->isPipeModel()) {
                     GasPipe &pp = ch->m_primaryPipe;
                     const int n = pp.getCellCount();
-                    std::fprintf(trace, " %.0f %.0f %.0f %.1f", pp.getCell(0).p, pp.getCell(n / 2).p, pp.getCell(n - 1).p, pp.getCell(0).u);
+                    GasPipe &tp = engine->getExhaustSystem(0)->getTailpipe();
+                    const int m = tp.getCellCount();
+                    std::fprintf(trace, " %.0f %.0f %.0f %.1f %.0f %.0f %.2f",
+                        pp.getCell(0).p, pp.getCell(n / 2).p, pp.getCell(n - 1).p, pp.getCell(0).u,
+                        tp.getCell(0).p, tp.getCell(m / 2).p, tp.getCell(m - 1).u);
                 }
                 std::fprintf(trace, "\n");
             }

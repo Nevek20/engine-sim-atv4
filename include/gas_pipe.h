@@ -119,9 +119,6 @@ class GasPipe {
         double totalMass() const;
         double totalEnergy() const;
 
-        // Time waiting to be simulated (see pipe_network::advance)
-        double m_pendingTime = 0.0;
-
     protected:
         void substep(
             double dt,

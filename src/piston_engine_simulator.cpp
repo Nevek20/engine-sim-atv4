@@ -263,12 +263,12 @@ void PistonEngineSimulator::enableExhaustPipeModel() {
 
         const double area = std::max(primaryArea, exhaust->getCollectorCrossSectionArea());
         const double diameter = std::sqrt(4 * area / constants::pi);
-        exhaust->enablePipeModel(area * diameter);
+        exhaust->enablePipeModel(area * diameter, &m_pipeClock);
         synthesizer().setExhaustPipeSimulated(exhaust->getIndex(), true);
     }
 
     for (int i = 0; i < cylinderCount; ++i) {
-        m_engine->getChamber(i)->enablePipeModel();
+        m_engine->getChamber(i)->enablePipeModel(&m_pipeClock);
     }
 }
 
@@ -450,6 +450,8 @@ void PistonEngineSimulator::simulateStep_() {
     const int intakeCount = m_engine->getIntakeCount();
     const double fluidTimestep = timestep / m_fluidSimulationSteps;
     for (int i = 0; i < m_fluidSimulationSteps; ++i) {
+        m_pipeClock.tick(fluidTimestep);
+
         for (int j = 0; j < exhaustSystemCount; ++j) {
             m_engine->getExhaustSystem(j)->process(fluidTimestep);
         }

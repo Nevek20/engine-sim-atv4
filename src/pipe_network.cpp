@@ -70,13 +70,28 @@ double pipe_network::run(GasPipe *pipe, GasSystem *left, GasSystem *right, doubl
     return outflow;
 }
 
-double pipe_network::advance(GasPipe *pipe, GasSystem *left, GasSystem *right, double dt) {
-    pipe->m_pendingTime += dt;
-    if (pipe->m_pendingTime + dt <= pipe->maxTimestep(0.8)) {
+void pipe_network::Clock::tick(double dt) {
+    pending += dt;
+    if (pending + dt <= limit) {
+        runTime = 0.0;
+        return;
+    }
+
+    runTime = pending;
+    pending = 0.0;
+    limit = 1E9;
+}
+
+void pipe_network::Clock::report(double maxTimestep) {
+    limit = std::min(limit, maxTimestep);
+}
+
+double pipe_network::advance(GasPipe *pipe, GasSystem *left, GasSystem *right, Clock *clock) {
+    if (clock->runTime <= 0.0) {
         return 0.0;
     }
 
-    const double time = pipe->m_pendingTime;
-    pipe->m_pendingTime = 0.0;
-    return run(pipe, left, right, time);
+    const double outflow = run(pipe, left, right, clock->runTime);
+    clock->report(pipe->maxTimestep(0.8));
+    return outflow;
 }

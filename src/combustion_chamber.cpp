@@ -152,7 +152,8 @@ void CombustionChamber::initialize(const Parameters &params) {
         0.0);
 }
 
-void CombustionChamber::enablePipeModel() {
+void CombustionChamber::enablePipeModel(pipe_network::Clock *clock) {
+    m_pipeClock = clock;
     ExhaustSystem *exhaust = m_head->getExhaustSystem(m_piston->getCylinderIndex());
     const double area = m_head->getExhaustRunnerCrossSectionArea();
 
@@ -403,7 +404,7 @@ void CombustionChamber::flow(double dt) {
     m_exhaustRunnerAndPrimary.dissipateExcessVelocity();
 
     if (m_pipeModel) {
-        pipe_network::advance(&m_primaryPipe, &m_exhaustRunnerAndPrimary, exhaust->getSystem(), dt);
+        pipe_network::advance(&m_primaryPipe, &m_exhaustRunnerAndPrimary, exhaust->getSystem(), m_pipeClock);
     }
     else {
         flowParams.k_flow = m_primaryToCollectorFlowRate;

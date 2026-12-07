@@ -6,6 +6,7 @@
 #include "piston.h"
 #include "gas_system.h"
 #include "gas_pipe.h"
+#include "pipe_network.h"
 #include "cylinder_head.h"
 #include "units.h"
 #include "fuel.h"
@@ -73,7 +74,7 @@ class CombustionChamber : public atg_scs::ForceGenerator {
 
         // Real header primary (1D pipe with travelling waves) from the
         // exhaust port to the collector, instead of one box for both
-        void enablePipeModel();
+        void enablePipeModel(pipe_network::Clock *clock);
         inline bool isPipeModel() const { return m_pipeModel; }
 
         double lastEventAfr() const;
@@ -101,6 +102,7 @@ class CombustionChamber : public atg_scs::ForceGenerator {
 
     protected:
         bool m_pipeModel = false;
+        pipe_network::Clock *m_pipeClock = nullptr;
 
         double calculateFrictionForce(double v) const;
         void updateCycleStates();
