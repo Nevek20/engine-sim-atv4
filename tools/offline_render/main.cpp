@@ -115,7 +115,10 @@ Controls scenario(const std::string &name, double t, double redline, bool runnin
     Controls c;
     // The key is turned a moment after the start, so the solenoid click is
     // not lost while the output leveler wakes up.
-    c.starter = (t >= 0.3) && ((t < 1.1) || (t < 2.8 && !running));
+    // If it has not caught (still turning) 0.8 s after the first try, a second,
+    // longer one (the ATVs crank at 1200 rpm, faster than some of them idle,
+    // so the rpm alone does not tell while the starter turns).
+    c.starter = (t >= 0.3 && t < 1.1) || (t >= 2.0 && t < 3.4 && !running);
 
     const double pullStart = (name == "pull") ? 2.5 : 10.0;
     const double pullLength = 6.0;
@@ -338,7 +341,8 @@ int main(int argc, char **argv) {
         simulator->getSimulationFrequency(), redline);
 
     while (t < duration) {
-        if (engine->getRpm() > 500.0) running = true;
+        // Running = turning on its own with the starter off
+        if (t >= 1.9 && !simulator->m_starterMotor.m_enabled && engine->getRpm() > 500.0) running = true;
         const Controls c = scenario(scenarioName, t, redline, running);
 
         speedSetting = c.throttle * 0.5 + speedSetting * 0.5;
