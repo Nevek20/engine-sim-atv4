@@ -3,6 +3,7 @@
 
 #include "part.h"
 
+#include <atomic>
 #include <cstring>
 
 template <typename T_Data>
@@ -38,11 +39,11 @@ public:
     }
 
     inline void write(T_Data data) {
-        m_buffer[m_writeIndex] = data;
+        const size_t i = m_writeIndex.load(std::memory_order_relaxed);
+        m_buffer[i] = data;
 
-        if (++m_writeIndex >= m_capacity) {
-            m_writeIndex = 0;
-        }
+        // Published after the sample, for a reader on another thread
+        m_writeIndex.store((i + 1 >= m_capacity) ? 0 : i + 1, std::memory_order_release);
     }
 
     inline void overwrite(T_Data data, size_t index) {
@@ -128,9 +129,10 @@ public:
     }
 
     inline size_t size() const {
-        return (m_writeIndex < m_start)
-            ? m_writeIndex + (m_capacity - m_start)
-            : m_writeIndex - m_start;
+        const size_t writeIndex = m_writeIndex.load(std::memory_order_acquire);
+        return (writeIndex < m_start)
+            ? writeIndex + (m_capacity - m_start)
+            : writeIndex - m_start;
     }
 
     inline size_t writeIndex() const {
@@ -144,7 +146,7 @@ public:
 private:
     T_Data *m_buffer;
     size_t m_capacity;
-    size_t m_writeIndex;
+    std::atomic<size_t> m_writeIndex;
     size_t m_start;
 };
 

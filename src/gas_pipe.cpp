@@ -36,6 +36,7 @@ GasPipe::GasPipe() {
     m_acousticDamping = 0.0;
     m_acousticOmega = 0.0;
     m_meanFlowTime = 0.02;
+    m_absorption = 0.0;
     m_leftOutflow = 0.0;
     m_rightOutflow = 0.0;
     m_maxSpeed = 0.0;
@@ -69,6 +70,9 @@ void GasPipe::initialize(const Parameters &params, double pressure, double tempe
     m_acousticDamping = params.acousticDamping;
     m_acousticOmega = 2 * Pi * params.acousticReferenceFrequency;
     m_meanFlowTime = std::max(params.meanFlowTime, 1E-4);
+
+    // Damping the velocity at a rate r attenuates a wave by exp(-r t / 2)
+    m_absorption = 2 * std::max(params.absorption, 0.0) * std::log(10.0) / 20 / m_length;
 
     Primitive W;
     W.p = std::max(pressure, MinPressure);
@@ -269,14 +273,16 @@ void GasPipe::applySources(double dt, double *wallHeat) {
         const double u = U.mom / U.rho;
         U.mom /= 1 + dt * m_friction / (2 * m_diameter) * std::abs(u);
 
-        // Boundary layer losses of the pulsating flow (implicit)
-        if (kirchhoff > 0) {
+        // Boundary layer and silencer losses of the pulsating flow (implicit)
+        if (kirchhoff > 0 || m_absorption > 0) {
             const double T = std::max(
                 (m_gamma - 1) * (U.E - 0.5 * U.mom * U.mom / U.rho) / (U.rho * m_R),
                 MinTemperature);
             // Air viscosity (Sutherland)
             const double mu = 1.458E-6 * T * std::sqrt(T) / (T + 110.4);
-            const double rate = kirchhoff * std::sqrt(m_acousticOmega * mu / U.rho / 2);
+            const double rate =
+                kirchhoff * std::sqrt(m_acousticOmega * mu / U.rho / 2)
+                + m_absorption * std::sqrt(m_gamma * m_R * T);
 
             double &mean = m_meanVelocity[i];
             const double v = U.mom / U.rho;

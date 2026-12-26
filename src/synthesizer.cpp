@@ -474,7 +474,9 @@ void Synthesizer::writeInput(const ExhaustInput *exhaust, const EngineBayInput &
 }
 
 void Synthesizer::endInputBlock() {
-    std::unique_lock<std::mutex> lk(m_inputLock);
+    // Same lock as the audio thread waits on, or a wake-up could be lost
+    std::unique_lock<std::mutex> lk(m_lock0);
+    if (m_inputChannels == nullptr) return;
 
     for (int i = 0; i < m_inputChannelCount + 1; ++i) {
         for (int s = 0; s < m_inputChannels[i].streamCount; ++s) {
@@ -510,9 +512,14 @@ void Synthesizer::renderAudio() {
         return !m_run || (inputAvailable && !m_processed);
     });
 
-    const int n = std::min(
-        std::max(0, 2000 - (int)m_audioBuffer.size()),
-        (int)m_inputChannels[0].data[Stream_Pressure].size());
+    // The simulation thread fills the streams one after the other, without a
+    // lock: only the samples that every stream already has are complete.
+    int n = std::max(0, 2000 - (int)m_audioBuffer.size());
+    for (int i = 0; i < m_inputChannelCount + 1; ++i) {
+        for (int s = 0; s < m_inputChannels[i].streamCount; ++s) {
+            n = std::min(n, (int)m_inputChannels[i].data[s].size());
+        }
+    }
 
     for (int i = 0; i < m_inputChannelCount + 1; ++i) {
         for (int s = 0; s < m_inputChannels[i].streamCount; ++s) {

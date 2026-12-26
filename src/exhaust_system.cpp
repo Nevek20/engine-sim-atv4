@@ -13,6 +13,7 @@ ExhaustSystem::ExhaustSystem() {
     m_primaryTubeLength = 0;
     m_audioVolume = 0;
     m_velocityDecay = 0;
+    m_silencer = 0;
     m_flow = 0;
     m_index = -1;
     m_impulseResponse = nullptr;
@@ -54,6 +55,7 @@ void ExhaustSystem::initialize(const Parameters &params) {
     m_outletFlowRate = params.outletFlowRate;
     m_collectorCrossSectionArea = params.collectorCrossSectionArea;
     m_velocityDecay = params.velocityDecay;
+    m_silencer = params.silencer;
     m_impulseResponse = params.impulseResponse;
     m_length = params.length;
     m_primaryTubeLength = params.primaryTubeLength;
@@ -80,6 +82,7 @@ void ExhaustSystem::enablePipeModel(double junctionVolume, pipe_network::Clock *
     params.length = std::max(m_length, units::distance(5.0, units::cm));
     params.area = area;
     params.wallTemperature = units::celcius(150.0);
+    params.absorption = m_silencer;
     m_tailpipe.initialize(params, units::pressure(1.0, units::atm), units::celcius(25.0));
 
     m_pipeModel = true;

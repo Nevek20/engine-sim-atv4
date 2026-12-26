@@ -2,7 +2,12 @@
 
 #include "../include/synthesizer.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <thread>
+#include <vector>
 
 using namespace std::chrono_literals;
 
@@ -107,84 +112,104 @@ TEST(SynthesizerTests, SynthesizerSampleTest) {
 }
 */
 
-TEST(SynthesizerTests, SynthesizerSystemTestSingleThread) {
-    constexpr int inputSamples = 64;
-    constexpr int outputSamples = 63;
+// The synthesizer as the simulator sets it up: 10 kHz physics, 44.1 kHz sound
+void setupRealSynthesizer(Synthesizer &synth) {
+    Synthesizer::Parameters params;
+    params.audioBufferSize = 44100;
+    params.audioSampleRate = 44100;
+    params.inputBufferSize = 44100;
+    params.inputChannelCount = 2;
+    params.inputSampleRate = 10000;
+    synth.initialize(params);
 
-    Synthesizer synth;
-    setupSynchronizedSynthesizer(synth);
-
-    int16_t *output = new int16_t[outputSamples];
-    int totalSamples = 0;
-
-    for (int i = 0; i < inputSamples;) {
-        for (int j = 0; j < 16; ++j, ++i) {
-            const double v = (double)i;
-            const double data[] = { v, v, v, v, v, v, v, v };
-            synth.writeInput(data);
-        }
-
-        synth.endInputBlock();
-        synth.renderAudio();
-
-        totalSamples += synth.readAudioOutput(16, output + totalSamples);
-        int a = 0;
-    }
-
-    const int rem = synth.readAudioOutput(outputSamples - totalSamples, output + totalSamples);
-
-    EXPECT_EQ(rem, outputSamples - totalSamples);
-
-    for (int i = 0; i < 16; ++i) {
-        EXPECT_EQ(output[i], 0);
-    }
-
-    for (int i = 16; i < outputSamples; ++i) {
-        EXPECT_EQ(output[i], (i - 16) * 10 * 8);
-    }
-
-    synth.destroy();
-    delete[] output;
+    // Drop the silence that initialize() fills the output with
+    std::vector<int16_t> silence(params.audioBufferSize);
+    synth.readAudioOutput(params.audioBufferSize, silence.data());
 }
 
-TEST(SynthesizerTests, SynthesizerSystemTest) {
-    constexpr int inputSamples = 1024;
-    constexpr int outputSamples = 1023;
+constexpr int TestBlocks = 100;
+constexpr int StepsPerBlock = 100;  // 10 ms
 
+// One block of exhaust pulses, 100 per second
+void writePulses(Synthesizer &synth, int block, double amplitude) {
+    for (int i = 0; i < StepsPerBlock; ++i) {
+        const double t = (block * StepsPerBlock + i) / 10000.0;
+        const double phase = std::fmod(100.0 * t, 1.0);
+        const double v = amplitude * std::exp(-8.0 * phase);
+        const double data[] = { v, 0.5 * v };
+        synth.writeInput(data);
+    }
+}
+
+void readAvailable(Synthesizer &synth, std::vector<int16_t> &output) {
+    std::vector<int16_t> buffer(4096);
+    const int n = synth.readAudioOutput((int)buffer.size(), buffer.data());
+    output.insert(output.end(), buffer.begin(), buffer.begin() + n);
+}
+
+std::vector<int16_t> renderSingleThread(double amplitude) {
     Synthesizer synth;
-    setupSynchronizedSynthesizer(synth);
-    synth.startAudioRenderingThread();
+    setupRealSynthesizer(synth);
 
-    int16_t *output = new int16_t[outputSamples];
-    int totalSamples = 0;
-
-    for (int i = 0; i < inputSamples;) {
-        for (int j = 0; j < 16; ++j, ++i) {
-            const double v = (double)i;
-            const double data[] = { v, v, v, v, v, v, v, v };
-            synth.writeInput(data);
-        }
-
-        const int samplesReturned = synth.readAudioOutput(8, output + totalSamples);
-        totalSamples += samplesReturned;
+    std::vector<int16_t> output;
+    for (int block = 0; block < TestBlocks; ++block) {
+        writePulses(synth, block, amplitude);
+        synth.endInputBlock();
+        synth.renderAudio();
+        readAvailable(synth, output);
     }
 
     synth.endInputBlock();
-    synth.waitProcessed();
+    synth.destroy();
+    return output;
+}
 
-    const int rem = synth.readAudioOutput(outputSamples - totalSamples, output + totalSamples);
-    EXPECT_EQ(rem, outputSamples - totalSamples);
+TEST(SynthesizerTests, SilenceStaysSilent) {
+    const std::vector<int16_t> output = renderSingleThread(0.0);
+    EXPECT_NEAR(output.size(), 44100.0, 5.0);
 
-    for (int i = 0; i < 16; ++i) {
-        EXPECT_EQ(output[i], 0);
+    int peak = 0;
+    for (int16_t x : output) peak = std::max(peak, std::abs((int)x));
+    EXPECT_EQ(peak, 0);
+}
+
+TEST(SynthesizerTests, PulsesAreHeardWhateverTheirLevel) {
+    // The leveler brings weak and strong engines to a similar level, and the
+    // limiter keeps them inside 16 bits
+    for (const double amplitude : { 1.0, 1E3, 1E6 }) {
+        const std::vector<int16_t> output = renderSingleThread(amplitude);
+        int peak = 0;
+        for (int16_t x : output) peak = std::max(peak, std::abs((int)x));
+        EXPECT_EQ(peak > 3000, true);
+        EXPECT_EQ(peak <= 32767, true);
+    }
+}
+
+TEST(SynthesizerTests, AudioThreadGivesTheSameSound) {
+    const std::vector<int16_t> expected = renderSingleThread(1E3);
+
+    Synthesizer synth;
+    setupRealSynthesizer(synth);
+    synth.startAudioRenderingThread();
+
+    std::vector<int16_t> output;
+    for (int block = 0; block < TestBlocks; ++block) {
+        writePulses(synth, block, 1E3);
+        synth.endInputBlock();
+        synth.waitProcessed();
+        readAvailable(synth, output);
     }
 
-    for (int i = 16; i < outputSamples; ++i) {
-        EXPECT_EQ(output[i], std::min(32767, (i - 16) * 10 * 8));
+    // The thread may have taken a block before it was complete: let it finish
+    for (int i = 0; i < 1000 && output.size() < expected.size(); ++i) {
+        synth.endInputBlock();
+        std::this_thread::sleep_for(1ms);
+        readAvailable(synth, output);
     }
 
     synth.endAudioRenderingThread();
     synth.destroy();
 
-    delete[] output;
+    EXPECT_EQ(output.size(), expected.size());
+    EXPECT_EQ(output == expected, true);
 }

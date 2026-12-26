@@ -21,6 +21,10 @@ class ExhaustSystem : public Part {
             double velocityDecay;
             double audioVolume;
             ImpulseResponse *impulseResponse;
+
+            // Exhaust pipe model only: sound a packed silencer absorbs along
+            // the tailpipe [dB]. 0: plain pipe.
+            double silencer = 0.0;
         };
 
     public:
@@ -67,6 +71,7 @@ class ExhaustSystem : public Part {
         double m_outletFlowRate;
         double m_audioVolume;
         double m_velocityDecay;
+        double m_silencer;
         int m_index;
 
         double m_flow;

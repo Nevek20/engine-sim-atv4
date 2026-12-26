@@ -80,6 +80,12 @@ class GasPipe {
             double acousticDamping = 1.0;
             double acousticReferenceFrequency = 250.0;   // [Hz]
             double meanFlowTime = 0.02;                  // [s]
+
+            // Sound absorbed by a packed silencer around the pipe: how much
+            // a wave that runs through the whole length loses [dB]. Like the
+            // losses above, it brakes the pulsating part of the flow only,
+            // not the steady flow. 0: plain pipe.
+            double absorption = 0.0;
         };
 
     public:
@@ -161,6 +167,7 @@ class GasPipe {
         double m_acousticDamping;
         double m_acousticOmega;
         double m_meanFlowTime;
+        double m_absorption;            // damping rate per speed of sound [1/m]
 
         double m_leftOutflow;
         double m_rightOutflow;

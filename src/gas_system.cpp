@@ -262,12 +262,15 @@ void GasSystem::exchange(double dn, double dE, const Mix &mix) {
     const double n0 = m_state.n_mol;
 
     if (dn < 0) {
+        // dE already holds all the energy that leaves, the bulk motion's
+        // included: what the bulk loses here goes back to the gas
+        const double bulk0 = bulkKineticEnergy();
         const double n1 = std::fmax(0.0, n0 + dn);
         const double s = (n0 > 0) ? n1 / n0 : 0.0;
         m_state.momentum[0] *= s;
         m_state.momentum[1] *= s;
         m_state.n_mol = n1;
-        m_state.E_k += dE;
+        m_state.E_k += dE + bulk0 - bulkKineticEnergy();
     }
     else if (dn > 0) {
         const double bulk0 = bulkKineticEnergy();

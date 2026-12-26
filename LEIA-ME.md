@@ -38,6 +38,8 @@ Bugs corrigidos no caminho:
 
 Liga no nó `engine` com `exhaust_pipes: 1.0` (padrão 0: as caixas do original). No renderizador offline, `ES_PIPES=1` liga e `ES_PIPES=0` desliga, passando por cima do script.
 
+Cano reto fica soando sozinho mesmo sem explosão: a marcha lenta e a desaceleração saem quase tão altas quanto o acelerador aberto. Para um escape com silenciador, use `silencer` no `exhaust_system`: é quanto, em dB, a lã do silenciador tira do som que atravessa o cano final (0 = cano reto, ~10 = escape original de quadriciclo). Só freia a pulsação, não o fluxo do gás.
+
 O que acontece com ele ligado:
 
 - **Caminho do gás:** cilindro → válvula → porta do escape (o `exhaust_runner_volume`, no mínimo 5 cm de duto) → cano do coletor → junção → tubo do escape → ar. A onda corre nos canos; a porta e a junção continuam pequenas caixas.

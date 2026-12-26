@@ -14,16 +14,15 @@
 #include "../../scripting/include/compiler.h"
 
 #include <algorithm>
-#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
-#include <unistd.h>
 
 namespace offline {
 
@@ -81,20 +80,22 @@ namespace offline {
     // working directory to the assets folder, where the scripts' imports
     // resolve. ES_PIPES=1 / 0 forces the exhaust pipe model on or off.
     inline bool load(const char *path, Loaded *out) {
-        char file[PATH_MAX];
-        if (realpath(path, file) == nullptr) {
+        std::error_code error;
+        const std::string file = std::filesystem::canonical(path, error).generic_string();
+        if (error) {
             std::printf("nao achei %s\n", path);
             return false;
         }
 
-        if (chdir(ES_DIR) != 0) {
+        std::filesystem::current_path(ES_DIR, error);
+        if (error) {
             std::printf("nao achei a pasta %s\n", ES_DIR);
             return false;
         }
 
         es_script::Compiler compiler;
         compiler.initialize();
-        if (!compiler.compile(file)) {
+        if (!compiler.compile(file.c_str())) {
             std::ifstream f("error_log.log");
             std::cout << "ERRO DE COMPILACAO\n" << f.rdbuf();
             return false;

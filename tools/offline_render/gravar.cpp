@@ -75,8 +75,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    char dir[PATH_MAX];
-    if (realpath(argv[2], dir) == nullptr) {
+    std::error_code error;
+    const std::string dir = std::filesystem::canonical(argv[2], error).string();
+    if (error) {
         std::printf("caminho invalido %s\n", argv[2]);
         return 1;
     }
@@ -102,7 +103,7 @@ int main(int argc, char **argv) {
     std::vector<float> samples;
     double rpm;
     run(3.0, &samples, &rpm);
-    save(std::string(dir) + "/lenta.f32", samples);
+    save(dir + "/lenta.f32", samples);
     std::printf("lenta 0 %.0f %zu\n", rpm, samples.size());
     std::fflush(stdout);
 
@@ -120,7 +121,7 @@ int main(int argc, char **argv) {
 
             char file[64];
             std::snprintf(file, sizeof(file), "/%s_%04d.f32", name, r);
-            save(std::string(dir) + file, samples);
+            save(dir + file, samples);
             std::printf("%s %d %.0f %zu\n", name, r, rpm, samples.size());
             std::fflush(stdout);
         }

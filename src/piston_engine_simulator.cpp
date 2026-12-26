@@ -498,6 +498,7 @@ void PistonEngineSimulator::destroy() {
     if (m_crankConstraints != nullptr) delete[] m_crankConstraints;
     if (m_cylinderWallConstraints != nullptr) delete[] m_cylinderWallConstraints;
     if (m_linkConstraints != nullptr) delete[] m_linkConstraints;
+    if (m_crankshaftLinks != nullptr) delete[] m_crankshaftLinks;
     if (m_crankshaftFrictionConstraints != nullptr) delete[] m_crankshaftFrictionConstraints;
     if (m_exhaustInputStaging != nullptr) delete[] m_exhaustInputStaging;
     if (m_system != nullptr) delete m_system;
@@ -510,6 +511,7 @@ void PistonEngineSimulator::destroy() {
     m_crankConstraints = nullptr;
     m_cylinderWallConstraints = nullptr;
     m_linkConstraints = nullptr;
+    m_crankshaftLinks = nullptr;
     m_crankshaftFrictionConstraints = nullptr;
     m_exhaustInputStaging = nullptr;
     m_system = nullptr;
@@ -522,6 +524,8 @@ void PistonEngineSimulator::destroy() {
     m_lastExhaustValveLift = nullptr;
     m_lastIntakeValveLift = nullptr;
     m_afterfire = nullptr;
+
+    Simulator::destroy();
 }
 
 double PistonEngineSimulator::updateAfterfire(int cylinder, bool exhaustValveOpened, double probability) {

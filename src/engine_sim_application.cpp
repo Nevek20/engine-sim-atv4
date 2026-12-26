@@ -12,6 +12,7 @@
 #include "../include/csv_io.h"
 #include "../include/exhaust_system.h"
 #include "../include/feedback_comb_filter.h"
+#include "../include/piston_engine_simulator.h"
 #include "../include/utilities.h"
 
 #include "../scripting/include/compiler.h"
@@ -465,15 +466,17 @@ void EngineSimApplication::loadEngine(
     m_vehicle = vehicle;
     m_transmission = transmission;
 
-    m_simulator = engine->createSimulator(vehicle, transmission);
-
     if (engine == nullptr || vehicle == nullptr || transmission == nullptr) {
+        // No engine: an empty simulator keeps the window running
+        m_simulator = new PistonEngineSimulator;
+        m_simulator->initialize(Simulator::Parameters());
         m_iceEngine = nullptr;
         m_viewParameters.Layer1 = 0;
 
         return;
     }
 
+    m_simulator = engine->createSimulator(vehicle, transmission);
     createObjects(engine);
 
     m_viewParameters.Layer1 = engine->getMaxDepth();
@@ -644,6 +647,14 @@ void EngineSimApplication::loadScript() {
 
     compiler.destroy();
 #endif /* ATG_ENGINE_SIM_PIRANHA_ENABLED */
+
+    // The script has an error (see error_log.log): keep the engine that is
+    // already running
+    if (engine == nullptr && m_iceEngine != nullptr) {
+        delete vehicle;
+        delete transmission;
+        return;
+    }
 
     if (vehicle == nullptr) {
         Vehicle::Parameters vehParams;
